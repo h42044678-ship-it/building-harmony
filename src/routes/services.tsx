@@ -20,7 +20,11 @@ const ICON_OPTIONS = Object.keys(ICON_MAP);
 const MONTHS_AR = ["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
 
 export const Route = createFileRoute("/services")({
-  head: () => ({ meta: [{ title: "الخدمات — عقاري" }] }),
+  head: () => ({ meta: [
+    { title: "الخدمات المالية — عقاري" }, { name: "description", content: "تسجيل الإيجارات والمصروفات وتصحيح المبالغ في تطبيق عقاري." },
+    { property: "og:title", content: "الخدمات المالية — عقاري" }, { property: "og:description", content: "تسجيل الإيجارات والمصروفات وتصحيح المبالغ في تطبيق عقاري." },
+    { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" },
+  ] }),
   component: ServicesPage,
 });
 
@@ -203,7 +207,7 @@ function AddCreditDialog({ open, onClose }: { open: boolean; onClose: () => void
       <DialogContent className="max-w-sm rounded-3xl">
         <DialogHeader>
           <DialogTitle className="text-right">إضافة رصيد</DialogTitle>
-          <DialogDescription className="text-right">يُضاف المبلغ إلى «الرصيد السابق» للسنة المحددة في التقرير.</DialogDescription>
+          <DialogDescription className="text-right">يُسجل المبلغ كإيداع في السنة المحددة.</DialogDescription>
         </DialogHeader>
         <input dir="ltr" inputMode="numeric" placeholder="المبلغ" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} className="w-full bg-secondary rounded-xl px-4 py-3 outline-none" />
         <input dir="rtl" placeholder="ملاحظة (اختياري)" value={note} onChange={(e) => setNote(e.target.value)} className="w-full bg-secondary rounded-xl px-4 py-3 outline-none" />
@@ -255,7 +259,7 @@ function WithdrawDialog({ open, onClose }: { open: boolean; onClose: () => void 
   const save = () => {
     const a = Number(amount);
     if (!a || a <= 0) return;
-    const date = new Date(year, month, Math.min(now.getDate(), 28)).toISOString();
+    const date = `${year}-${String(month + 1).padStart(2, "0")}-${String(Math.min(now.getDate(), 28)).padStart(2, "0")}`;
     if (target === "tenant") {
       if (!tenantId) return;
       dataActions.withdrawToTenant({ tenantId, amount: a, date });
@@ -280,7 +284,7 @@ function WithdrawDialog({ open, onClose }: { open: boolean; onClose: () => void 
       <DialogContent className="max-w-sm rounded-3xl">
         <DialogHeader>
           <DialogTitle className="text-right">سحب رصيد</DialogTitle>
-          <DialogDescription className="text-right">يُسجَّل كخصم يظهر في التقرير.</DialogDescription>
+          <DialogDescription className="text-right">تصحيح مبلغ مسجل للمستأجر أو الخدمة.</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-2">
           <button type="button" onClick={() => setTarget("tenant")} className={`py-2 rounded-xl text-xs font-bold border ${target === "tenant" ? "bg-navy text-navy-foreground border-navy" : "bg-secondary text-navy border-border"}`}>مستأجر</button>
@@ -372,7 +376,7 @@ function ServiceQuickEntry({ service, onClose }: { service: ServiceDef | null; o
     const a = Number(amount);
     if (!a || !service) return;
     if (isRent && !tenantId) return;
-    const date = new Date(year, month, Math.min(now.getDate(), 28)).toISOString();
+    const date = `${year}-${String(month + 1).padStart(2, "0")}-${String(Math.min(now.getDate(), 28)).padStart(2, "0")}`;
     dataActions.addTransaction({ type: service.kind, category: service.id, categoryLabel: service.label, amount: a, tenantId: isRent ? tenantId : undefined, note: note || undefined, date });
     reset(); onClose();
   };

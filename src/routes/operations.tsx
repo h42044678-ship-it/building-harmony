@@ -1,558 +1,183 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { MobileShell } from "@/components/MobileShell";
-import { MONTHS_AR } from "@/data/building";
-import { useAppData, computeYearTotals, tenantMonthlyGrid, serviceMonthlyGrid, dataActions } from "@/store/data";
-import { ChevronRight, FileSpreadsheet, FileText, Archive, Undo2, Trash2 } from "lucide-react";
-import * as XLSX from "xlsx-js-style";
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
-import html2canvas from "html2canvas";
 import { useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, FileSpreadsheet, FileText, Pencil, Search, Trash2 } from "lucide-react";
+import { MobileShell } from "@/components/MobileShell";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { MONTHS_AR } from "@/data/building";
+import { useAppData, dataActions, tenantMonthlyGrid, serviceMonthlyGrid, type Transaction } from "@/store/data";
+import { annualReport, cashEffect, dateParts, reportData, reportYears, tenantYearDue } from "@/lib/annual-ledger";
+import { exportAnnualExcel, exportReportPDF, transactionLabel } from "@/lib/report-export";
 
 export const Route = createFileRoute("/operations")({
-  head: () => ({
-    meta: [
-      { title: "التقارير — عقاري" },
-      { name: "description", content: "تقارير الحساب السنوي للمستأجرين والمصروفات" },
-    ],
-  }),
+  head: () => ({ meta: [
+    { title: "التقارير السنوية والأرصدة — عقاري" },
+    { name: "description", content: "كشوف عقاري السنوية للإيجارات المحصلة والمصروفات والأرصدة المرحلة وتصدير PDF وExcel." },
+    { property: "og:title", content: "التقارير السنوية والأرصدة — عقاري" },
+    { property: "og:description", content: "تقارير مستقلة لكل سنة مع ترحيل الأرصدة وسجل العمليات المالية." },
+    { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" },
+  ] }),
   component: ReportsPage,
 });
-
-const fmt = (n: number) => n.toLocaleString("en-US");
-
-function Cell({ v, vacated }: { v: number | null; vacated?: boolean }) {
-  if (vacated)
-    return (
-      <td className="border border-border bg-crimson text-crimson-foreground font-bold text-center text-xs min-w-[78px]">
-        غادر
-      </td>
-    );
-  if (v === null || v === 0) return <td className="border border-border bg-white h-10 min-w-[78px]" />;
-  return (
-    <td className="border border-border bg-success-soft text-navy font-semibold text-center text-xs min-w-[78px] tabular-nums">
-      {fmt(v)}
-    </td>
-  );
-}
-
-function ExpenseCell({ v }: { v: number | null }) {
-  return (
-    <td className="border border-border h-10 text-center text-xs tabular-nums min-w-[78px]">
-      {v !== null && v !== 0 ? fmt(v) : ""}
-    </td>
-  );
-}
+const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 function ReportsPage() {
-  const liveData = useAppData();
-  const [selectedYear, setSelectedYear] = useState(liveData.currentYear);
+  const live = useAppData();
+  const [yearChoice, setYearChoice] = useState<number | null>(null);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [editing, setEditing] = useState<Transaction | null>(null);
+  const [removing, setRemoving] = useState<Transaction | null>(null);
   const reportRef = useRef<HTMLDivElement>(null);
-
-  // When viewing an archived year, source ALL data from the archive snapshot
-  // so each year is shown completely independently (no data mixing).
-  const archive = liveData.archives.find((a) => a.year === selectedYear);
-  const data = archive ? archive.data : liveData;
-
-  const tenantsForYear = data.tenants.filter((t) => {
-    return new Date(t.entryDate).getFullYear() <= selectedYear;
+  const data = reportData(live);
+  const year = yearChoice ?? live.currentYear;
+  const report = annualReport(year, live);
+  const years = [...new Set([...reportYears(live), year])].sort((a, b) => b - a);
+  const selectYear = (next: number) => { setYearChoice(next); setQuery(""); setFilter("all"); setError(""); };
+  const transactions = report.transactions.filter((tx) => {
+    const kind = tx.category === "credit-withdraw" ? "correction" : tx.type;
+    const matches = [tx.tenantName, tx.categoryLabel, transactionLabel(tx), tx.note, tx.date].some((value) => value?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+    return (filter === "all" || kind === filter) && matches;
   });
-
-  // Decoupled: derive expense rows from transaction history (not from active services).
-  const yearTxs = data.transactions.filter((t) => t.year === selectedYear);
-  const expenseCategories = new Map<string, { id: string; label: string }>();
-  for (const t of yearTxs) {
-    if (t.type !== "expense") continue;
-    if (t.category === "credit-add") continue;
-    if (t.category === "credit-withdraw") continue; // hidden: applied as correction to target row
-    if (!expenseCategories.has(t.category)) {
-      const liveLabel = data.services.find((s) => s.id === t.category)?.label;
-      expenseCategories.set(t.category, { id: t.category, label: liveLabel ?? t.categoryLabel });
+  const tenants = data.tenants.filter((tenant) => {
+    const entry = dateParts(tenant.entryDate), exit = dateParts(tenant.exitDate);
+    return (entry && entry.year <= year && (!exit || exit.year >= year)) || report.transactions.some((tx) => tx.tenantId === tenant.id);
+  });
+  const tenantGrids = tenants.map((tenant) => ({ tenant, months: tenantMonthlyGrid(tenant.id, year, data) }));
+  const categories = new Map<string, string>();
+  for (const tx of report.transactions) {
+    if (tx.type === "expense" && tx.category !== "credit-withdraw") categories.set(tx.category, tx.categoryLabel);
+    if (tx.correctionTargetCategory && tx.correctionTargetCategory !== "rent") {
+      const original = data.transactions.find((entry) => entry.category === tx.correctionTargetCategory);
+      categories.set(tx.correctionTargetCategory, original?.categoryLabel ?? data.services.find((service) => service.id === tx.correctionTargetCategory)?.label ?? "مصروف سابق");
     }
   }
-
-  const tenantGrids = tenantsForYear.map((t) => ({
-    tenant: t,
-    months: tenantMonthlyGrid(t.id, selectedYear, data),
-  }));
-
-  const expenseGrids = Array.from(expenseCategories.values()).map((c) => ({
-    service: c,
-    months: serviceMonthlyGrid(c.id, selectedYear, data),
-  }));
-
-  const tenantTotals = MONTHS_AR.map((_, i) =>
-    tenantGrids.reduce((sum, row) => {
-      const v = row.months[i];
-      return sum + (typeof v === "number" ? v : 0);
-    }, 0)
-  );
-  const expenseTotals = MONTHS_AR.map((_, i) =>
-    expenseGrids.reduce((sum, row) => sum + (row.months[i] ?? 0), 0)
-  );
-  const remaining = tenantTotals.map((t, i) => t - expenseTotals[i]);
-
-  const statementTotal = remaining.reduce((a, b) => a + b, 0);
-  const yearCredits = yearTxs
-    .filter((t) => t.category === "credit-add")
-    .reduce((s, t) => s + t.amount, 0);
-  const previousBalance = data.previousBalance + yearCredits;
-  const grand = statementTotal + previousBalance;
-
-
-  // Color palette mirroring the app theme (matches tailwind tokens visually).
-  const COLOR = {
-    navy: "0D1B3E",
-    navyText: "FFFFFF",
-    secondary: "F1F4F9",
-    navyDark: "0D1B3E",
-    success: "10B981",
-    successSoft: "DCFCE7",
-    crimson: "DC2626",
-    crimsonSoft: "FEE2E2",
-    grandRed: "B91C1C",
-    border: "C9D1DC",
-  };
-
-  const cellStyle = (
-    bg: string,
-    color = "000000",
-    bold = false,
-    align: "center" | "right" = "center",
-  ) => ({
-    fill: { patternType: "solid", fgColor: { rgb: bg } },
-    font: { name: "Arial", color: { rgb: color }, bold, sz: 10 },
-    alignment: { horizontal: align, vertical: "center", wrapText: true },
-    border: {
-      top: { style: "thin", color: { rgb: COLOR.border } },
-      bottom: { style: "thin", color: { rgb: COLOR.border } },
-      left: { style: "thin", color: { rgb: COLOR.border } },
-      right: { style: "thin", color: { rgb: COLOR.border } },
-    },
-  });
-
-  const exportExcel = () => {
-    const wsRows: { v: string | number; s: object }[][] = [];
-
-    // header row: name + months
-    wsRows.push([
-      { v: "البيان", s: cellStyle(COLOR.navy, COLOR.navyText, true) },
-      ...MONTHS_AR.map((m) => ({ v: m, s: cellStyle(COLOR.navy, COLOR.navyText, true) })),
-    ]);
-
-    // tenant rows
-    tenantGrids.forEach(({ tenant, months }) => {
-      const name = tenant.active ? tenant.fullName : `${tenant.fullName} · غادر`;
-      const labelBg = tenant.active ? COLOR.secondary : COLOR.crimsonSoft;
-      const labelFg = tenant.active ? "0D1B3E" : COLOR.crimson;
-      const row: { v: string | number; s: object }[] = [
-        { v: name, s: cellStyle(labelBg, labelFg, true, "right") },
-      ];
-      months.forEach((c) => {
-        if (c === "vacated") row.push({ v: "غادر", s: cellStyle(COLOR.crimson, "FFFFFF", true) });
-        else if (typeof c === "number" && c > 0) row.push({ v: c, s: cellStyle(COLOR.successSoft, "0D1B3E", true) });
-        else row.push({ v: "", s: cellStyle("FFFFFF") });
-      });
-      wsRows.push(row);
-    });
-
-    // totals row
-    if (tenantGrids.length > 0) {
-      wsRows.push([
-        { v: "الإجمالي", s: cellStyle(COLOR.navy, COLOR.navyText, true, "right") },
-        ...tenantTotals.map((t) => ({
-          v: t > 0 ? t : "",
-          s: cellStyle("E2E8F0", "0D1B3E", true),
-        })),
-      ]);
-    }
-
-    // expense rows
-    expenseGrids.forEach(({ service, months }) => {
-      const row: { v: string | number; s: object }[] = [
-        { v: service.label, s: cellStyle(COLOR.secondary, "0D1B3E", false, "right") },
-      ];
-      months.forEach((c) => {
-        row.push({ v: c ?? "", s: cellStyle("FFFFFF") });
-      });
-      wsRows.push(row);
-    });
-
-    // remaining row (success row)
-    if (tenantGrids.length > 0) {
-      wsRows.push([
-        { v: "المتبقي", s: cellStyle(COLOR.success, "FFFFFF", true, "right") },
-        ...remaining.map((r) => ({
-          v: r !== 0 ? r : "",
-          s: cellStyle(COLOR.successSoft, "0D1B3E", true),
-        })),
-      ]);
-    }
-
-    // spacer + summary rows
-    wsRows.push([]);
-    wsRows.push([
-      { v: "إجمالي الكشف", s: cellStyle("FFFFFF", "0D1B3E", true, "right") },
-      { v: statementTotal, s: cellStyle("FFFFFF", "0D1B3E", true) },
-    ]);
-    wsRows.push([
-      { v: "الرصيد السابق", s: cellStyle("FFFFFF", "0D1B3E", true, "right") },
-      { v: previousBalance, s: cellStyle("FFFFFF", "0D1B3E", true) },
-    ]);
-    wsRows.push([
-      { v: "الإجمالي الشامل", s: cellStyle(COLOR.grandRed, "FFFFFF", true, "right") },
-      { v: grand, s: cellStyle(COLOR.grandRed, "FFFFFF", true) },
-    ]);
-
-    const ws = XLSX.utils.aoa_to_sheet(wsRows.map((r) => r.map((c) => (c ? c.v : ""))));
-    // re-apply styled cells (xlsx-js-style)
-    wsRows.forEach((r, ri) => {
-      r.forEach((c, ci) => {
-        if (!c) return;
-        const addr = XLSX.utils.encode_cell({ r: ri, c: ci });
-        (ws as Record<string, unknown>)[addr] = { v: c.v, s: c.s, t: typeof c.v === "number" ? "n" : "s" };
-      });
-    });
-    ws["!cols"] = [{ wch: 22 }, ...MONTHS_AR.map(() => ({ wch: 12 }))];
-    (ws as Record<string, unknown>)["!views"] = [{ RTL: true }];
-
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, `تقرير ${selectedYear}`);
-    XLSX.writeFile(wb, `aqari-report-${selectedYear}.xlsx`);
-  };
-
-  const exportPDF = async () => {
-    const node = reportRef.current;
-    if (!node) return;
-    let canvas: HTMLCanvasElement;
+  const expenseGrids = [...categories].map(([id, label]) => ({ label, months: serviceMonthlyGrid(id, year, data) }));
+  const grids = [
+    ...tenantGrids.map(({ tenant, months }) => ({ label: tenant.fullName, months })),
+    ...expenseGrids,
+  ];
+  const exportFile = async (kind: "pdf" | "excel") => {
+    setBusy(true); setError("");
     try {
-      canvas = await html2canvas(node, {
-        scale: 2,
-        backgroundColor: "#ffffff",
-        useCORS: true,
-        windowWidth: node.scrollWidth,
-        // foreignObject rendering preserves modern CSS like oklch() colors
-        foreignObjectRendering: true,
-      });
-    } catch {
-      // fallback without foreignObject (some browsers block it)
-      canvas = await html2canvas(node, {
-        scale: 2,
-        backgroundColor: "#ffffff",
-        useCORS: true,
-        windowWidth: node.scrollWidth,
-      });
-    }
-    const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
-    const pageW = doc.internal.pageSize.getWidth();
-    const pageH = doc.internal.pageSize.getHeight();
-    const drawHeader = () => {
-      doc.setFillColor(13, 27, 62);
-      doc.rect(0, 0, pageW, 40, "F");
-      doc.setTextColor(255, 255, 255);
-      doc.setFontSize(14);
-      doc.text(`Aqari - Annual Report ${selectedYear}`, 40, 26);
-    };
-    drawHeader();
-
-    const margin = 20;
-    const availW = pageW - margin * 2;
-    const ratio = canvas.height / canvas.width;
-    const imgW = availW;
-    const imgH = imgW * ratio;
-    const startY = 50;
-    if (imgH + startY <= pageH - margin) {
-      doc.addImage(canvas.toDataURL("image/png"), "PNG", margin, startY, imgW, imgH);
-    } else {
-      const pxPerPt = canvas.width / imgW;
-      const sliceHeightPt = pageH - startY - margin;
-      const sliceHeightPx = sliceHeightPt * pxPerPt;
-      let y = 0;
-      let first = true;
-      while (y < canvas.height) {
-        const sliceCanvas = document.createElement("canvas");
-        sliceCanvas.width = canvas.width;
-        sliceCanvas.height = Math.min(sliceHeightPx, canvas.height - y);
-        const ctx = sliceCanvas.getContext("2d")!;
-        ctx.drawImage(canvas, 0, y, canvas.width, sliceCanvas.height, 0, 0, canvas.width, sliceCanvas.height);
-        if (!first) { doc.addPage(); drawHeader(); }
-        doc.addImage(
-          sliceCanvas.toDataURL("image/png"), "PNG",
-          margin, startY, imgW, sliceCanvas.height / pxPerPt,
-        );
-        y += sliceCanvas.height;
-        first = false;
-      }
-    }
-    doc.save(`aqari-report-${selectedYear}.pdf`);
+      if (kind === "excel") await exportAnnualExcel(report, transactions, grids, MONTHS_AR);
+      else if (reportRef.current) await exportReportPDF(reportRef.current, year);
+    } catch { setError("تعذر تصدير التقرير. حاول مرة أخرى."); }
+    finally { setBusy(false); }
   };
-
-  const totals = computeYearTotals(selectedYear, data);
-  void totals;
-
-  const archiveYears = liveData.archives.map((a) => a.year);
-  const yearOptions = Array.from(new Set([liveData.currentYear, ...archiveYears])).sort((a, b) => b - a);
-
   return (
     <MobileShell>
-      <header className="bg-gradient-navy text-navy-foreground header-curve px-5 pt-6 pb-8 shadow-elevated">
-        <div className="flex items-center justify-between">
-          <button className="p-2 rounded-xl hover:bg-white/10">
-            <ChevronRight className="w-5 h-5" />
-          </button>
-          <div className="text-center">
-            <div className="text-xs opacity-75">التقارير</div>
-            <h1 className="text-lg font-extrabold">تقرير عام {selectedYear}</h1>
-          </div>
-          <div className="w-9" />
-        </div>
+      <header className="bg-gradient-navy text-navy-foreground header-curve px-5 pt-8 pb-8 text-center shadow-elevated">
+        <p className="text-xs opacity-75">عقاري</p><h1 className="text-xl font-extrabold">التقارير السنوية</h1>
       </header>
-
-      <section className="mx-4 -mt-4 space-y-3">
-        {yearOptions.length > 1 && (
-          <div className="bg-white rounded-2xl shadow-card border border-border p-2 flex items-center gap-2 overflow-x-auto">
-            <Archive className="w-4 h-4 text-navy/60 shrink-0" />
-            {yearOptions.map((y) => (
-              <button
-                key={y}
-                onClick={() => setSelectedYear(y)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap ${selectedYear === y ? "bg-navy text-navy-foreground" : "bg-secondary text-navy"}`}
-              >
-                {y}
-              </button>
-            ))}
-          </div>
-        )}
-
+      <section className="px-4 pt-5 pb-8 space-y-5">
+        <div className="flex items-center justify-between gap-2">
+          <Button variant="outline" size="icon" title="السنة السابقة" aria-label="السنة السابقة" disabled={year <= 1900} onClick={() => selectYear(year - 1)}><ChevronRight /></Button>
+          <label className="flex-1 text-center font-bold">
+            <span className="sr-only">سنة التقرير</span>
+            <select aria-label="سنة التقرير" value={year} onChange={(e) => selectYear(Number(e.target.value))} className="bg-secondary text-secondary-foreground rounded-lg border border-border px-4 py-2 w-full text-center">
+              {years.map((option) => <option key={option} value={option}>تقرير عام {option}</option>)}
+            </select>
+          </label>
+          <Button variant="outline" size="icon" title="السنة التالية" aria-label="السنة التالية" disabled={year >= 9999} onClick={() => selectYear(year + 1)}><ChevronLeft /></Button>
+        </div>
         <div className="grid grid-cols-2 gap-3">
-          <button
-            onClick={exportPDF}
-            className="bg-white rounded-2xl shadow-card p-3 flex items-center justify-center gap-2 font-bold text-navy active:scale-95 transition"
-          >
-            <FileText className="w-5 h-5 text-crimson" />
-            تصدير PDF
-          </button>
-          <button
-            onClick={exportExcel}
-            className="bg-white rounded-2xl shadow-card p-3 flex items-center justify-center gap-2 font-bold text-navy active:scale-95 transition"
-          >
-            <FileSpreadsheet className="w-5 h-5 text-success" />
-            تصدير Excel
-          </button>
+          <Button variant="outline" disabled={busy} onClick={() => exportFile("pdf")}><FileText className="text-crimson" />تصدير PDF</Button>
+          <Button variant="outline" disabled={busy} onClick={() => exportFile("excel")}><FileSpreadsheet className="text-success" />تصدير Excel</Button>
         </div>
-
-        <div ref={reportRef} className="bg-white rounded-2xl shadow-elevated p-2 overflow-hidden">
-          <div className="overflow-x-auto" dir="rtl">
-            <table className="w-full border-collapse text-xs">
-              <thead>
-                <tr>
-                  <th className="sticky right-0 bg-navy text-navy-foreground z-10 border border-navy-deep px-3 py-2 text-right min-w-[140px]">
-                    الاسم
-                  </th>
-                  {MONTHS_AR.map((m) => (
-                    <th key={m} className="bg-navy text-navy-foreground border border-navy-deep px-2 py-2 font-semibold min-w-[78px]">
-                      {m}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {tenantGrids.length === 0 && (
-                  <tr><td colSpan={13} className="text-center text-muted-foreground py-6">لا يوجد مستأجرون لهذا العام</td></tr>
-                )}
-                {tenantGrids.map(({ tenant, months }) => (
-                  <tr key={tenant.id} className={!tenant.active ? "bg-crimson/5" : ""}>
-                    <td className={`sticky right-0 z-10 border border-border px-3 py-2 text-right font-semibold ${!tenant.active ? "bg-crimson/15 text-crimson" : "bg-secondary text-navy"}`}>
-                      {tenant.fullName}{!tenant.active && " · غادر"}
-                    </td>
-                    {months.map((c, i) => (
-                      <Cell key={i} v={typeof c === "number" ? c : null} vacated={c === "vacated"} />
-                    ))}
-                  </tr>
-                ))}
-                {tenantGrids.length > 0 && (
-                  <tr>
-                    <td className="sticky right-0 bg-navy/90 text-navy-foreground z-10 border border-navy-deep px-3 py-2 text-right font-bold">
-                      الإجمالي
-                    </td>
-                    {tenantTotals.map((t, i) => (
-                      <td key={i} className="border border-border bg-navy/10 text-navy font-bold text-center text-xs tabular-nums min-w-[78px]">
-                        {t > 0 ? fmt(t) : "-"}
-                      </td>
-                    ))}
-                  </tr>
-                )}
-                {expenseGrids.map(({ service, months }) => (
-                  <tr key={service.id}>
-                    <td className="sticky right-0 bg-secondary/70 z-10 border border-border px-3 py-2 text-right text-navy">
-                      {service.label}
-                    </td>
-                    {months.map((c, i) => <ExpenseCell key={i} v={c} />)}
-                  </tr>
-                ))}
-                {tenantGrids.length > 0 && (
-                  <tr>
-                    <td className="sticky right-0 bg-success/90 text-success-foreground z-10 border border-success px-3 py-2 text-right font-bold">
-                      المتبقي
-                    </td>
-                    {remaining.map((r, i) => (
-                      <td key={i} className="border border-border bg-success-soft text-navy font-bold text-center text-xs tabular-nums min-w-[78px]">
-                        {r !== 0 ? fmt(r) : "-"}
-                      </td>
-                    ))}
-                  </tr>
-                )}
-              </tbody>
-            </table>
+        {busy && <p role="status" className="text-sm text-muted-foreground text-center">جاري تجهيز التقرير…</p>}
+        {error && <p role="alert" className="text-sm text-crimson">{error}</p>}
+        {report.invalid.length > 0 && <p role="alert" className="text-sm text-crimson">توجد {report.invalid.length} عملية بتاريخ أو مبلغ غير صالح؛ محفوظة دون احتسابها في الأرصدة.</p>}
+        <div ref={reportRef} className="bg-background text-foreground space-y-5 p-1" dir="rtl">
+          <h2 className="font-extrabold text-center">تقرير عام {year}</h2>
+          <div className="grid grid-cols-2 gap-3">
+            <Statistic label="الرصيد السابق" value={report.previousBalance} />
+            <Statistic label="الإيرادات المحصلة" value={report.income} tone="income" />
+            <Statistic label="المصروفات" value={report.expenses} tone="expense" />
+            <Statistic label="صافي الحركة المالية" value={report.net} />
+            <div className="col-span-2"><Statistic label="الرصيد الحالي · الإجمالي الشامل" value={report.currentBalance} prominent /></div>
           </div>
-        </div>
-
-        <div className="mt-4 space-y-2">
-          <SummaryRow label="إجمالي الكشف" value={statementTotal} />
-          <SummaryRow label="رصيد سابق" value={previousBalance} />
-          <SummaryRow label="الإجمالي الشامل" value={grand} highlight />
-        </div>
-
-        {/* Recent operations — undo any entry */}
-        {!archive && (
-          <RecentOperations
-            transactions={liveData.transactions.filter((t) => t.year === selectedYear).slice(0, 20)}
-          />
-        )}
-
-        {/* Per-tenant statements */}
-        {tenantGrids.length > 0 && (
-          <div className="mt-4">
-            <h3 className="font-extrabold text-navy text-sm mb-2">كشف حساب فردي</h3>
-            <div className="space-y-2">
-              {tenantGrids.map(({ tenant, months }) => (
-                <TenantStatementButton key={tenant.id} tenantName={tenant.fullName} year={selectedYear} months={months} monthlyRent={tenant.monthlyRent} />
-              ))}
+          {report.transactions.length === 0 ? <p className="py-8 text-center text-muted-foreground">لا يحتوي تقرير عام {year} على عمليات بعد</p> : null}
+          <section className="space-y-2">
+            <h3 className="font-bold text-sm">كشف الإيجارات والمصروفات</h3>
+            <div className="overflow-x-auto border border-border rounded-lg">
+              <table className="w-full border-collapse text-xs">
+                <thead><tr><th className="sticky right-0 bg-navy text-navy-foreground min-w-36 p-3">الاسم</th>{MONTHS_AR.map((month) => <th key={month} className="bg-navy text-navy-foreground min-w-20 p-2 border border-border">{month}</th>)}</tr></thead>
+                <tbody>
+                  {tenantGrids.map(({ tenant, months }) => <tr key={tenant.id}><th className="sticky right-0 bg-secondary border border-border p-3 text-right">{tenant.fullName}</th>{months.map((amount, i) => <td key={i} className={`border border-border p-2 text-center tabular-nums ${amount === "vacated" ? "bg-crimson text-crimson-foreground" : typeof amount === "number" ? "bg-success-soft text-foreground" : "bg-card"}`}>{amount === "vacated" ? "غادر" : amount === null ? "—" : fmt(amount)}</td>)}</tr>)}
+                  {expenseGrids.map(({ label, months }) => <tr key={label}><th className="sticky right-0 bg-secondary border border-border p-3 text-right">{label}</th>{months.map((amount, i) => <td key={i} className="border border-border p-2 text-center tabular-nums text-crimson">{amount === null ? "—" : fmt(amount)}</td>)}</tr>)}
+                  {grids.length === 0 && <tr><td colSpan={13} className="text-center py-6 text-muted-foreground">لا توجد بيانات لهذا العام</td></tr>}
+                </tbody>
+              </table>
             </div>
-          </div>
-        )}
+          </section>
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-2"><h3 className="font-bold">سجل العمليات</h3><span className="text-xs text-muted-foreground">{transactions.length} عملية</span></div>
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2" data-html2canvas-ignore="true">
+              <div className="relative"><Search className="absolute right-3 top-3 w-4 h-4 text-muted-foreground" /><Input aria-label="البحث في العمليات" placeholder="البحث في العمليات" className="pr-9" value={query} onChange={(e) => setQuery(e.target.value)} /></div>
+              <select aria-label="تصفية العمليات" className="bg-secondary text-secondary-foreground border border-border rounded-lg px-2 text-xs" value={filter} onChange={(e) => setFilter(e.target.value)}><option value="all">الكل</option><option value="income">دخل</option><option value="expense">مصروف</option><option value="correction">تصحيح</option></select>
+            </div>
+            <div className="overflow-x-auto border border-border rounded-lg">
+              <table className="w-full text-xs border-collapse">
+                <thead><tr className="bg-navy text-navy-foreground">{["التاريخ", "المستأجر أو الجهة", "النوع", "الوصف", "المبلغ", "الحالة"].map((label) => <th key={label} className="p-3 text-right whitespace-nowrap">{label}</th>)}<th data-html2canvas-ignore="true" className="p-3">إجراءات</th></tr></thead>
+                <tbody>{transactions.map((tx) => <tr key={tx.id} className="border-b border-border">
+                  <td className="p-3 whitespace-nowrap tabular-nums">{tx.date.slice(0, 10)}</td>
+                  <td className="p-3 min-w-32">{tx.tenantName || tx.categoryLabel.replace(/^سحب رصيد · /, "")}</td>
+                  <td className="p-3 whitespace-nowrap">{tx.category === "credit-withdraw" ? "تصحيح مبلغ" : tx.type === "income" ? "دخل" : "مصروف"}</td>
+                  <td className="p-3 min-w-36">{transactionLabel(tx)}{tx.note && <span className="block text-muted-foreground mt-1">{tx.note}</span>}</td>
+                  <td className={`p-3 whitespace-nowrap font-bold tabular-nums ${cashEffect(tx) >= 0 ? "text-success" : "text-crimson"}`}>{cashEffect(tx) >= 0 ? "+" : "−"}{fmt(tx.amount)}</td>
+                  <td className="p-3 whitespace-nowrap">مسجلة</td>
+                  <td data-html2canvas-ignore="true"><div className="flex gap-1 px-2"><Button variant="ghost" size="icon" aria-label={`تعديل عملية ${tx.categoryLabel}`} title="تعديل العملية" onClick={() => setEditing(tx)}><Pencil /></Button><Button variant="ghost" size="icon" className="text-crimson" aria-label={`التراجع عن عملية ${tx.categoryLabel}`} title="التراجع عن العملية" onClick={() => setRemoving(tx)}><Trash2 /></Button></div></td>
+                </tr>)}{transactions.length === 0 && <tr><td colSpan={7} className="text-center py-6 text-muted-foreground">لا توجد عمليات مطابقة</td></tr>}</tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+        {tenants.length > 0 && <section className="space-y-2"><h3 className="font-bold">كشف حساب فردي</h3>{tenants.map((tenant) => {
+          const paid = report.transactions.filter((tx) => tx.tenantId === tenant.id && (tx.category === "rent" || tx.category === "credit-withdraw")).reduce((sum, tx) => sum + cashEffect(tx), 0);
+          const due = tenantYearDue(tenant, year);
+          return <TenantStatement key={tenant.id} name={tenant.fullName} year={year} paid={paid} due={due} transactions={report.transactions.filter((tx) => tx.tenantId === tenant.id)} onError={() => setError("تعذر تصدير كشف المستأجر")} />;
+        })}</section>}
       </section>
+      {editing && <EditTransaction key={editing.id} transaction={editing} onClose={() => setEditing(null)} />}
+      <Dialog open={removing !== null} onOpenChange={(open) => { if (!open) setRemoving(null); }}><DialogContent className="max-w-sm"><DialogHeader><DialogTitle>تأكيد التراجع</DialogTitle><DialogDescription>حذف عملية {removing?.categoryLabel} بقيمة {fmt(removing?.amount ?? 0)} ر.ي من تقرير {year} وإعادة حساب الأرصدة اللاحقة.</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={() => setRemoving(null)}>إلغاء</Button><Button variant="destructive" onClick={() => { try { if (removing) dataActions.removeTransaction(removing.id); setRemoving(null); } catch { setError("تعذر حفظ التغيير. تحقق من مساحة التخزين."); } }}>حذف العملية</Button></DialogFooter></DialogContent></Dialog>
     </MobileShell>
   );
 }
 
-function TenantStatementButton({ tenantName, year, months, monthlyRent }: { tenantName: string; year: number; months: (number | "vacated" | null)[]; monthlyRent: number }) {
-  const exportTenantPDF = () => {
-    const doc = new jsPDF({ unit: "pt", format: "a4" });
-    doc.setFontSize(14);
-    doc.text(`Tenant Statement ${year}`, 40, 30);
-    doc.text(tenantName, 40, 50);
-    autoTable(doc, {
-      head: [["Month", "Amount"]],
-      body: MONTHS_AR.map((m, i) => [m, months[i] === "vacated" ? "غادر" : months[i] ? fmt(Number(months[i])) : "-"]),
-      startY: 70,
-      styles: { fontSize: 9, halign: "center" },
-      headStyles: { fillColor: [13, 27, 62] },
-    });
-    doc.save(`tenant-${tenantName}-${year}.pdf`);
+function Statistic({ label, value, tone, prominent }: { label: string; value: number; tone?: "income" | "expense"; prominent?: boolean }) {
+  return <div className={`rounded-2xl p-4 border border-border ${prominent ? "bg-navy text-navy-foreground" : "bg-card text-card-foreground"}`}>
+    <p className="text-xs mb-2">{label}</p><p className={`font-extrabold text-xl tabular-nums break-words ${!prominent && tone === "income" ? "text-success" : !prominent && tone === "expense" ? "text-crimson" : ""}`}>{fmt(value)} <span className="text-xs font-normal">ر.ي</span></p>
+  </div>;
+}
+
+function EditTransaction({ transaction, onClose }: { transaction: Transaction; onClose: () => void }) {
+  const [amount, setAmount] = useState(String(transaction.amount));
+  const [date, setDate] = useState(transaction.date.slice(0, 10));
+  const [note, setNote] = useState(transaction.note ?? "");
+  const [error, setError] = useState("");
+  const save = () => {
+    if (!dateParts(date) || Number(amount) <= 0 || !Number.isFinite(Number(amount))) { setError("أدخل تاريخاً صحيحاً ومبلغاً أكبر من صفر"); return; }
+    if (dateParts(date)?.year !== transaction.year) { setError("يجب أن يبقى تاريخ العملية ضمن سنة التقرير المحددة"); return; }
+    try { dataActions.updateTransaction(transaction.id, { amount: Number(amount), date, note }); onClose(); }
+    catch { setError("تعذر حفظ التعديل. تحقق من البيانات ومساحة التخزين."); }
   };
-  const total = months.reduce((s: number, v) => s + (typeof v === "number" ? v : 0), 0);
-  const due = monthlyRent * 12;
-  const remaining = Math.max(0, due - total);
-  return (
-    <div className="bg-white rounded-2xl border border-border p-3 flex items-center justify-between">
-      <div className="text-right">
-        <div className="text-sm font-bold text-navy">{tenantName}</div>
-        <div className="text-[11px] text-muted-foreground">مدفوع: {fmt(total)} · متبقي: {fmt(remaining)} ر.ي</div>
-      </div>
-      <button onClick={exportTenantPDF} className="px-3 py-2 bg-secondary rounded-xl text-xs font-bold text-navy">
-        <FileText className="w-4 h-4 inline ml-1" /> كشف PDF
-      </button>
-    </div>
-  );
+  return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}><DialogContent className="max-w-sm"><DialogHeader><DialogTitle>تعديل العملية</DialogTitle><DialogDescription>{transaction.tenantName || transaction.categoryLabel} · عام {transaction.year}</DialogDescription></DialogHeader>
+    <label className="text-sm space-y-1">المبلغ<Input aria-label="مبلغ العملية" type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+    <label className="text-sm space-y-1">التاريخ<Input aria-label="تاريخ العملية" type="date" min={`${transaction.year}-01-01`} max={`${transaction.year}-12-31`} value={date} onChange={(e) => setDate(e.target.value)} /></label>
+    <label className="text-sm space-y-1">الوصف<Input aria-label="وصف العملية" value={note} onChange={(e) => setNote(e.target.value)} /></label>
+    {error && <p role="alert" className="text-sm text-crimson">{error}</p>}<DialogFooter><Button variant="outline" onClick={onClose}>إلغاء</Button><Button onClick={save}>حفظ التعديل</Button></DialogFooter>
+  </DialogContent></Dialog>;
 }
 
-function SummaryRow({ label, value, highlight }: { label: string; value: number; highlight?: boolean }) {
-  return (
-    <div
-      className={`flex items-center justify-between rounded-2xl px-4 py-3 border ${
-        highlight
-          ? "bg-gradient-crimson text-crimson-foreground border-transparent shadow-crimson"
-          : "bg-white border-border shadow-card"
-      }`}
-    >
-      <span className={`font-bold ${highlight ? "" : "text-navy"}`}>{label}</span>
-      <span className="text-lg font-extrabold tabular-nums">
-        {fmt(value)} <span className="text-xs opacity-80">ر.ي</span>
-      </span>
-    </div>
-  );
+function TenantStatement({ name, year, paid, due, transactions, onError }: { name: string; year: number; paid: number; due: number; transactions: Transaction[]; onError: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [busy, setBusy] = useState(false);
+  return <div className="border border-border rounded-2xl bg-card p-4 space-y-3">
+    <div ref={ref} className="bg-card text-card-foreground p-2" dir="rtl"><h4 className="font-bold">{name} · {year}</h4><p className="text-xs mt-1">محصل: {fmt(paid)} · مستحق حتى الآن: {fmt(due)} · متبقي: {fmt(Math.max(0, due - paid))} ر.ي</p><div className="hidden" data-tenant-details="true">{transactions.map((tx) => <p key={tx.id}>{tx.date.slice(0, 10)} · {transactionLabel(tx)} · {fmt(cashEffect(tx))}</p>)}</div></div>
+    <Button variant="secondary" size="sm" disabled={busy} onClick={async () => { if (!ref.current) return; setBusy(true); const details = ref.current.querySelector<HTMLElement>("[data-tenant-details]"); details?.classList.remove("hidden"); try { await exportReportPDF(ref.current, year, `tenant-${name}-${year}.pdf`); } catch { onError(); } finally { details?.classList.add("hidden"); setBusy(false); } }}><FileText />كشف PDF</Button>
+  </div>;
 }
-
-type TxRow = {
-  id: string;
-  type: "income" | "expense";
-  categoryLabel: string;
-  tenantName?: string;
-  amount: number;
-  date: string;
-  month: number;
-  note?: string;
-};
-
-function RecentOperations({ transactions }: { transactions: TxRow[] }) {
-  const [confirmId, setConfirmId] = useState<string | null>(null);
-  if (transactions.length === 0) return null;
-  const target = transactions.find((t) => t.id === confirmId);
-  return (
-    <div className="mt-4">
-      <div className="flex items-center gap-2 mb-2">
-        <Undo2 className="w-4 h-4 text-crimson" />
-        <h3 className="font-extrabold text-navy text-sm">تراجع عن عملية</h3>
-      </div>
-      <div className="space-y-2">
-        {transactions.map((t) => (
-          <div key={t.id} className="bg-white rounded-2xl border border-border p-3 flex items-center justify-between gap-2">
-            <div className="text-right min-w-0 flex-1">
-              <div className="text-sm font-bold text-navy truncate">
-                {t.categoryLabel}
-                {t.tenantName ? <span className="text-muted-foreground font-normal"> · {t.tenantName}</span> : null}
-              </div>
-              <div className="text-[11px] text-muted-foreground">
-                {MONTHS_AR[t.month]} · {t.type === "income" ? "دخل" : "مصروف"} ·{" "}
-                <span className={t.type === "income" ? "text-success font-bold" : "text-crimson font-bold"}>
-                  {fmt(t.amount)} ر.ي
-                </span>
-              </div>
-            </div>
-            <button
-              onClick={() => setConfirmId(t.id)}
-              className="shrink-0 px-3 py-2 bg-crimson/10 text-crimson rounded-xl text-xs font-bold flex items-center gap-1"
-            >
-              <Trash2 className="w-3.5 h-3.5" /> تراجع
-            </button>
-          </div>
-        ))}
-      </div>
-
-      <Dialog open={!!confirmId} onOpenChange={(o) => { if (!o) setConfirmId(null); }}>
-        <DialogContent className="max-w-xs rounded-3xl text-center">
-          <DialogHeader>
-            <DialogTitle className="text-center">تأكيد التراجع</DialogTitle>
-            <DialogDescription className="text-center">
-              {target ? <>سيتم حذف عملية «{target.categoryLabel}» بقيمة {fmt(target.amount)} ر.ي.</> : null}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="flex-row gap-2 sm:justify-center">
-            <button onClick={() => setConfirmId(null)} className="flex-1 py-2.5 rounded-2xl bg-secondary text-navy font-bold text-sm">
-              إلغاء
-            </button>
-            <button
-              onClick={() => { if (confirmId) dataActions.removeTransaction(confirmId); setConfirmId(null); }}
-              className="flex-1 py-2.5 rounded-2xl bg-crimson text-crimson-foreground font-bold text-sm"
-            >
-              حذف
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
-  );
-}
-

@@ -85,8 +85,6 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "twitter:site", content: "@Lovable" },
       { name: "twitter:title", content: "عقاري — إدارة العقار" },
       { name: "twitter:description", content: "تطبيق إدارة عقار العمارة بأسلوب مصرفي راقٍ" },
-      { property: "og:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/df829e42-35a3-43ef-81ea-462e6b156857/id-preview-7f121f5f--4a0fa44d-1cae-4e5e-bcab-d0fa7b2c166f.lovable.app-1778585301416.png" },
-      { name: "twitter:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/df829e42-35a3-43ef-81ea-462e6b156857/id-preview-7f121f5f--4a0fa44d-1cae-4e5e-bcab-d0fa7b2c166f.lovable.app-1778585301416.png" },
     ],
     links: [
       { rel: "preconnect", href: "https://fonts.googleapis.com" },

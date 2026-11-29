@@ -23,10 +23,7 @@ export function AppHeader({ balance }: AppHeaderProps) {
   const [userName, setUserName] = useState("");
   const [greeting, setGreeting] = useState("أهلاً");
   const [notifOpen, setNotifOpen] = useState(false);
-  const [seenAt, setSeenAt] = useState<number>(() => {
-    if (typeof window === "undefined") return 0;
-    return Number(localStorage.getItem(SEEN_KEY) ?? 0);
-  });
+  const [seenAt, setSeenAt] = useState(0);
   const navigate = useNavigate();
   const data = useAppData();
   const computedBalance = balance ?? computeOverallBalance(data);
@@ -36,6 +33,7 @@ export function AppHeader({ balance }: AppHeaderProps) {
 
   useEffect(() => {
     setGreeting(getGreeting(new Date()));
+    try { setSeenAt(Number(localStorage.getItem(SEEN_KEY) ?? 0)); } catch {}
     supabase.auth.getUser().then(({ data: { user } }) => {
       const meta = (user?.user_metadata ?? {}) as { full_name?: string; name?: string };
       const display = meta.full_name || meta.name || user?.email?.split("@")[0] || "";

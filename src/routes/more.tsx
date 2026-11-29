@@ -10,7 +10,11 @@ import { dataActions, useAppData } from "@/store/data";
 import * as XLSX from "xlsx";
 
 export const Route = createFileRoute("/more")({
-  head: () => ({ meta: [{ title: "المزيد — عقاري" }] }),
+  head: () => ({ meta: [
+    { title: "الإعدادات والنسخ الاحتياطي — عقاري" }, { name: "description", content: "إعدادات عقاري وتصدير البيانات والنسخ الاحتياطية." },
+    { property: "og:title", content: "الإعدادات والنسخ الاحتياطي — عقاري" }, { property: "og:description", content: "إعدادات عقاري وتصدير البيانات والنسخ الاحتياطية." },
+    { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" },
+  ] }),
   component: MorePage,
 });
 
@@ -273,7 +277,7 @@ function BackupPanel() {
         <DialogContent className="max-w-xs rounded-3xl text-center">
           <DialogHeader>
             <DialogTitle className="text-center">ترحيل لسنة جديدة</DialogTitle>
-            <DialogDescription className="text-center">سيتم أرشفة بيانات {data.currentYear} ونقل الإجمالي الشامل كرصيد سابق للسنة {data.currentYear + 1}. لا يمكن التراجع.</DialogDescription>
+            <DialogDescription className="text-center">سيتم الانتقال إلى {data.currentYear + 1} مع الحفاظ على سجل السنوات السابقة وترحيل الرصيد تلقائياً.</DialogDescription>
           </DialogHeader>
           <DialogFooter className="flex-row gap-2 sm:justify-center">
             <button onClick={() => setConfirmYear(false)} className="flex-1 py-2.5 rounded-2xl bg-secondary text-navy font-bold text-sm">إلغاء</button>

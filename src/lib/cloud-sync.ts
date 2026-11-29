@@ -51,7 +51,7 @@ async function pull(userId: string) {
     if (data?.data) {
       try {
         const json = JSON.stringify(data.data);
-        dataActions.importData(json);
+        dataActions.importData(json, false);
         lastPushedJson = json;
       } catch (e) { console.warn("import failed", e); }
     } else {

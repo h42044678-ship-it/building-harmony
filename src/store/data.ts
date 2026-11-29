@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { annualReport, dateParts, ledgerTransactions, reportYears } from "../lib/annual-ledger";
 
 // ============ Types ============
 export type ApartmentStatus = "occupied" | "vacant";
@@ -61,6 +62,8 @@ export interface AppData {
   previousBalance: number; // carry-over from prior years
   currentYear: number;
   archives: YearArchive[];
+  transactionOverrides?: Transaction[];
+  deletedTransactionIds?: string[];
 }
 
 // ============ Defaults ============
@@ -109,6 +112,8 @@ function loadFromStorage(): AppData {
       previousBalance: parsed.previousBalance ?? 0,
       currentYear: parsed.currentYear ?? new Date().getFullYear(),
       archives: parsed.archives ?? [],
+      transactionOverrides: parsed.transactionOverrides ?? [],
+      deletedTransactionIds: parsed.deletedTransactionIds ?? [],
     };
   } catch {
     return INITIAL_DATA;
@@ -127,11 +132,14 @@ function persist() {
   }
 }
 
-function emit() {
+function emit(markPending = true) {
   persist();
   listeners.forEach((l) => l());
   if (typeof window !== "undefined") {
-    try { window.dispatchEvent(new CustomEvent("aqari-data-changed")); } catch {}
+    try {
+      if (markPending) localStorage.setItem("aqari-pending-sync", "1");
+      window.dispatchEvent(new CustomEvent("aqari-data-changed"));
+    } catch {}
   }
 }
 
@@ -143,7 +151,7 @@ const subscribe = (cb: () => void) => {
 const getSnapshot = () => state;
 
 export function useAppData() {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useSyncExternalStore(subscribe, getSnapshot, () => INITIAL_DATA);
 }
 
 // ============ Helpers ============
@@ -177,6 +185,14 @@ export function tenantDue(tenant: Tenant, txs: Transaction[]) {
   const paid = tenantPaidAmount(tenant.id, txs);
   const remaining = Math.max(0, totalDue - paid);
   return { elapsedMonths, totalDue, paid, remaining };
+}
+
+// Preserve the previous complete JSON before every explicit financial change.
+function safetyBackup() {
+  if (typeof window === "undefined") return;
+  const key = "aqari-financial-safety-backups";
+  const backups = JSON.parse(localStorage.getItem(key) || "[]") as { at: string; data: AppData }[];
+  localStorage.setItem(key, JSON.stringify([{ at: new Date().toISOString(), data: state }, ...backups].slice(0, 5)));
 }
 
 // ============ Mutations ============
@@ -266,7 +282,10 @@ export const dataActions = {
 
   addTransaction(input: { type: TxType; category: string; categoryLabel: string; amount: number; date?: string; tenantId?: string; note?: string; correctionTargetCategory?: string }) {
     const date = input.date ?? new Date().toISOString();
-    const d = new Date(date);
+    const parts = dateParts(date);
+    if (!parts) throw new Error("تاريخ العملية غير صالح");
+    if (!Number.isFinite(input.amount) || input.amount <= 0) throw new Error("المبلغ غير صالح");
+    safetyBackup();
     const tenant = input.tenantId ? state.tenants.find((t) => t.id === input.tenantId) : undefined;
     const tx: Transaction = {
       id: uid(),
@@ -277,8 +296,8 @@ export const dataActions = {
       tenantName: tenant?.fullName,
       amount: input.amount,
       date,
-      year: d.getFullYear(),
-      month: d.getMonth(),
+      year: parts.year,
+      month: parts.month,
       note: input.note,
       correctionTargetCategory: input.correctionTargetCategory,
     };
@@ -298,15 +317,26 @@ export const dataActions = {
     return tx;
   },
 
+  updateTransaction(id: string, patch: { amount: number; date: string; note?: string }) {
+    const tx = ledgerTransactions(state).find((entry) => entry.id === id);
+    const parts = dateParts(patch.date);
+    if (!tx || !parts || !Number.isFinite(patch.amount) || patch.amount <= 0) throw new Error("بيانات العملية غير صالحة");
+    safetyBackup();
+    const updated = { ...tx, ...patch, ...parts };
+    state = { ...state, transactions: state.transactions.map((entry) => entry.id === id ? updated : entry), transactionOverrides: [...(state.transactionOverrides ?? []).filter((entry) => entry.id !== id), updated] };
+    emit();
+  },
+
   removeTransaction(id: string) {
-    state = { ...state, transactions: state.transactions.filter((t) => t.id !== id) };
+    safetyBackup();
+    state = { ...state, transactions: state.transactions.filter((t) => t.id !== id), transactionOverrides: (state.transactionOverrides ?? []).filter((t) => t.id !== id), deletedTransactionIds: [...new Set([...(state.deletedTransactionIds ?? []), id])] };
     emit();
   },
 
   // Add credit (income, no tenant) — feeds the "previous balance" line for the chosen year
   addCredit(amount: number, note?: string, year?: number) {
     const y = year ?? new Date().getFullYear();
-    const date = new Date(y, 0, 1).toISOString();
+    const date = `${y}-01-01`;
     return this.addTransaction({
       type: "income",
       category: "credit-add",
@@ -332,29 +362,18 @@ export const dataActions = {
   },
 
   startNewYear() {
-    const totals = computeYearTotals(state.currentYear, state);
-    const grand = totals.totalIncome - totals.totalExpense + state.previousBalance;
-    const archive: YearArchive = {
-      year: state.currentYear,
-      data: JSON.parse(JSON.stringify(state)),
-      archivedAt: new Date().toISOString(),
-    };
-    state = {
-      ...state,
-      archives: [archive, ...state.archives],
-      previousBalance: grand,
-      currentYear: state.currentYear + 1,
-      // keep tenants/apartments/services; clear transactions for clean next year
-      transactions: [],
-    };
+    safetyBackup();
+    // Transactions and the opening anchor stay intact; carry is always derived.
+    state = { ...state, currentYear: state.currentYear + 1 };
     emit();
   },
 
-  importData(json: string) {
+  importData(json: string, markPending = true) {
     const parsed = JSON.parse(json) as AppData;
     if (!parsed || !Array.isArray(parsed.apartments)) throw new Error("ملف غير صالح");
+    if (markPending) safetyBackup();
     state = parsed;
-    emit();
+    emit(markPending);
   },
 
   exportData(): string {
@@ -369,46 +388,13 @@ export const dataActions = {
 
 // ============ Derivations ============
 export function computeYearTotals(year: number, data: AppData = state) {
-  const txs = data.transactions.filter((t) => t.year === year);
-  const totalIncome = txs.filter((t) => t.type === "income").reduce((s, t) => s + t.amount, 0);
-  const totalExpense = txs.filter((t) => t.type === "expense").reduce((s, t) => s + t.amount, 0);
-  return { totalIncome, totalExpense, net: totalIncome - totalExpense };
+  const report = annualReport(year, data);
+  return { totalIncome: report.income, totalExpense: report.expenses, net: report.net };
 }
 
-// Mirrors the report's "الإجمالي الشامل" (grand) calculation exactly, so the
-// header balance always equals the report total.
 export function computeOverallBalance(data: AppData = state) {
-  const year = data.currentYear;
-  const yearTxs = data.transactions.filter((t) => t.year === year);
-
-  // tenants row totals (same cap/carry logic as the report)
-  const tenantsForYear = data.tenants.filter(
-    (t) => new Date(t.entryDate).getFullYear() <= year,
-  );
-  let tenantSum = 0;
-  for (const t of tenantsForYear) {
-    const grid = tenantMonthlyGrid(t.id, year, data);
-    for (const v of grid) if (typeof v === "number") tenantSum += v;
-  }
-
-  // expense categories derived from history (matches report rows)
-  const catIds = new Set<string>();
-  for (const t of yearTxs) {
-    if (t.type !== "expense") continue;
-    if (t.category === "credit-add" || t.category === "credit-withdraw") continue;
-    catIds.add(t.category);
-  }
-  let expenseSum = 0;
-  for (const id of catIds) {
-    const grid = serviceMonthlyGrid(id, year, data);
-    for (const v of grid) if (v !== null) expenseSum += v;
-  }
-
-  const yearCredits = yearTxs
-    .filter((t) => t.category === "credit-add")
-    .reduce((s, t) => s + t.amount, 0);
-
-  return tenantSum - expenseSum + data.previousBalance + yearCredits;
+  const latest = Math.max(data.currentYear, ...reportYears(data));
+  return annualReport(latest, data).currentBalance;
 }
 
 // monthly grid for tenant — applies monthly rollforward of overpayments
