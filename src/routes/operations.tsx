@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, FileSpreadsheet, FileText, Pencil, Search, Trash2 } from "lucide-react";
+import { Archive, ChevronLeft, ChevronRight, FileSpreadsheet, FileText, Pencil, Search, Trash2, Undo2 } from "lucide-react";
 import { MobileShell } from "@/components/MobileShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,6 +56,11 @@ function ReportsPage() {
     }
   }
   const expenseGrids = [...categories].map(([id, label]) => ({ label, months: serviceMonthlyGrid(id, year, data) }));
+  const tenantTotals = MONTHS_AR.map((_, i) => tenantGrids.reduce((sum, row) => {
+    const amount = row.months[i];
+    return sum + (typeof amount === "number" ? amount : 0);
+  }, 0));
+  const remaining = tenantTotals.map((amount, i) => amount - expenseGrids.reduce((sum, row) => sum + (row.months[i] ?? 0), 0));
   const grids = [
     ...tenantGrids.map(({ tenant, months }) => ({ label: tenant.fullName, months })),
     ...expenseGrids,
@@ -70,69 +75,64 @@ function ReportsPage() {
   };
   return (
     <MobileShell>
-      <header className="bg-gradient-navy text-navy-foreground header-curve px-5 pt-8 pb-8 text-center shadow-elevated">
-        <p className="text-xs opacity-75">عقاري</p><h1 className="text-xl font-extrabold">التقارير السنوية</h1>
+      <header className="bg-gradient-navy text-navy-foreground header-curve px-5 pt-6 pb-8 shadow-elevated">
+        <div className="flex items-center justify-between">
+          <Button variant="ghost" size="icon" aria-label="السنة السابقة" title="السنة السابقة" disabled={year <= 1900} onClick={() => selectYear(year - 1)}><ChevronRight className="w-5 h-5" /></Button>
+          <div className="text-center"><p className="text-xs opacity-75">التقارير</p><h1 className="text-lg font-extrabold">تقرير عام {year}</h1></div>
+          <Button variant="ghost" size="icon" aria-label="السنة التالية" title="السنة التالية" disabled={year >= 9999} onClick={() => selectYear(year + 1)}><ChevronLeft className="w-5 h-5" /></Button>
+        </div>
       </header>
-      <section className="px-4 pt-5 pb-8 space-y-5">
-        <div className="flex items-center justify-between gap-2">
-          <Button variant="outline" size="icon" title="السنة السابقة" aria-label="السنة السابقة" disabled={year <= 1900} onClick={() => selectYear(year - 1)}><ChevronRight /></Button>
-          <label className="flex-1 text-center font-bold">
+      <section className="mx-4 -mt-4 relative pb-8 space-y-3">
+        <div className="bg-card rounded-2xl shadow-card border border-border p-2 flex items-center gap-2">
+          <Archive className="w-4 h-4 text-navy/60 shrink-0" />
+          <label className="flex-1 min-w-0 text-center font-bold">
             <span className="sr-only">سنة التقرير</span>
-            <select aria-label="سنة التقرير" value={year} onChange={(e) => selectYear(Number(e.target.value))} className="bg-secondary text-secondary-foreground rounded-lg border border-border px-4 py-2 w-full text-center">
-              {years.map((option) => <option key={option} value={option}>تقرير عام {option}</option>)}
+            <select aria-label="سنة التقرير" value={year} onChange={(e) => selectYear(Number(e.target.value))} className="bg-secondary text-secondary-foreground rounded-xl border border-border px-3 py-1.5 w-full text-center text-xs">
+              {years.map((option) => <option key={option} value={option}>{option}</option>)}
             </select>
           </label>
-          <Button variant="outline" size="icon" title="السنة التالية" aria-label="السنة التالية" disabled={year >= 9999} onClick={() => selectYear(year + 1)}><ChevronLeft /></Button>
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <Button variant="outline" disabled={busy} onClick={() => exportFile("pdf")}><FileText className="text-crimson" />تصدير PDF</Button>
-          <Button variant="outline" disabled={busy} onClick={() => exportFile("excel")}><FileSpreadsheet className="text-success" />تصدير Excel</Button>
+          <Button variant="outline" className="bg-card rounded-2xl shadow-card h-auto p-3 font-bold text-navy active:scale-95" disabled={busy} onClick={() => exportFile("pdf")}><FileText className="text-crimson w-5 h-5" />تصدير PDF</Button>
+          <Button variant="outline" className="bg-card rounded-2xl shadow-card h-auto p-3 font-bold text-navy active:scale-95" disabled={busy} onClick={() => exportFile("excel")}><FileSpreadsheet className="text-success w-5 h-5" />تصدير Excel</Button>
         </div>
         {busy && <p role="status" className="text-sm text-muted-foreground text-center">جاري تجهيز التقرير…</p>}
         {error && <p role="alert" className="text-sm text-crimson">{error}</p>}
         {report.invalid.length > 0 && <p role="alert" className="text-sm text-crimson">توجد {report.invalid.length} عملية بتاريخ أو مبلغ غير صالح؛ محفوظة دون احتسابها في الأرصدة.</p>}
-        <div ref={reportRef} className="bg-background text-foreground space-y-5 p-1" dir="rtl">
-          <h2 className="font-extrabold text-center">تقرير عام {year}</h2>
-          <div className="grid grid-cols-2 gap-3">
-            <Statistic label="الرصيد السابق" value={report.previousBalance} />
-            <Statistic label="الإيرادات المحصلة" value={report.income} tone="income" />
-            <Statistic label="المصروفات" value={report.expenses} tone="expense" />
-            <Statistic label="صافي الحركة المالية" value={report.net} />
-            <div className="col-span-2"><Statistic label="الرصيد الحالي · الإجمالي الشامل" value={report.currentBalance} prominent /></div>
-          </div>
-          {report.transactions.length === 0 ? <p className="py-8 text-center text-muted-foreground">لا يحتوي تقرير عام {year} على عمليات بعد</p> : null}
-          <section className="space-y-2">
-            <h3 className="font-bold text-sm">كشف الإيجارات والمصروفات</h3>
-            <div className="overflow-x-auto border border-border rounded-lg">
+        <div ref={reportRef} className="bg-background text-foreground space-y-4" dir="rtl">
+          <h2 className="hidden" data-export-heading="true">تقرير عام {year}</h2>
+          <section aria-label="كشف الإيجارات والمصروفات" className="bg-card rounded-2xl shadow-elevated p-2 overflow-hidden">
+            <div className="overflow-x-auto">
               <table className="w-full border-collapse text-xs">
-                <thead><tr><th className="sticky right-0 bg-navy text-navy-foreground min-w-36 p-3">الاسم</th>{MONTHS_AR.map((month) => <th key={month} className="bg-navy text-navy-foreground min-w-20 p-2 border border-border">{month}</th>)}</tr></thead>
+                <thead><tr><th className="sticky right-0 z-10 bg-navy text-navy-foreground min-w-[140px] px-3 py-2 text-right border border-navy-deep">الاسم</th>{MONTHS_AR.map((month) => <th key={month} className="bg-navy text-navy-foreground min-w-[78px] px-2 py-2 font-semibold border border-navy-deep">{month}</th>)}</tr></thead>
                 <tbody>
-                  {tenantGrids.map(({ tenant, months }) => <tr key={tenant.id}><th className="sticky right-0 bg-secondary border border-border p-3 text-right">{tenant.fullName}</th>{months.map((amount, i) => <td key={i} className={`border border-border p-2 text-center tabular-nums ${amount === "vacated" ? "bg-crimson text-crimson-foreground" : typeof amount === "number" ? "bg-success-soft text-foreground" : "bg-card"}`}>{amount === "vacated" ? "غادر" : amount === null ? "—" : fmt(amount)}</td>)}</tr>)}
-                  {expenseGrids.map(({ label, months }) => <tr key={label}><th className="sticky right-0 bg-secondary border border-border p-3 text-right">{label}</th>{months.map((amount, i) => <td key={i} className="border border-border p-2 text-center tabular-nums text-crimson">{amount === null ? "—" : fmt(amount)}</td>)}</tr>)}
-                  {grids.length === 0 && <tr><td colSpan={13} className="text-center py-6 text-muted-foreground">لا توجد بيانات لهذا العام</td></tr>}
+                  {tenantGrids.map(({ tenant, months }) => <tr key={tenant.id} className={!tenant.active ? "bg-crimson/5" : ""}><th className={`sticky right-0 z-10 border border-border px-3 py-2 text-right font-semibold ${!tenant.active ? "bg-crimson/15 text-crimson" : "bg-secondary text-navy"}`}>{tenant.fullName}{!tenant.active && " · غادر"}</th>{months.map((amount, i) => <td key={i} className={`border border-border h-10 min-w-[78px] text-xs text-center tabular-nums ${amount === "vacated" ? "bg-crimson text-crimson-foreground font-bold" : typeof amount === "number" && amount !== 0 ? "bg-success-soft text-navy font-semibold" : "bg-card"}`}>{amount === "vacated" ? "غادر" : amount === null || amount === 0 ? "" : fmt(amount)}</td>)}</tr>)}
+                  {tenantGrids.length > 0 && <tr><th className="sticky right-0 z-10 bg-navy/90 text-navy-foreground border border-navy-deep px-3 py-2 text-right font-bold">الإجمالي</th>{tenantTotals.map((amount, i) => <td key={i} className="border border-border bg-navy/10 text-navy font-bold text-center tabular-nums min-w-[78px]">{amount > 0 ? fmt(amount) : "-"}</td>)}</tr>}
+                  {expenseGrids.map(({ label, months }) => <tr key={label}><th className="sticky right-0 z-10 bg-secondary/70 border border-border px-3 py-2 text-right text-navy font-normal">{label}</th>{months.map((amount, i) => <td key={i} className="border border-border h-10 text-center tabular-nums min-w-[78px]">{amount === null || amount === 0 ? "" : fmt(amount)}</td>)}</tr>)}
+                  {tenantGrids.length > 0 && <tr><th className="sticky right-0 z-10 bg-success/90 text-success-foreground border border-success px-3 py-2 text-right font-bold">المتبقي</th>{remaining.map((amount, i) => <td key={i} className="border border-border bg-success-soft text-navy font-bold text-center tabular-nums min-w-[78px]">{amount !== 0 ? fmt(amount) : "-"}</td>)}</tr>}
+                  {report.transactions.length === 0 && <tr><td colSpan={13} className="text-center py-6 text-muted-foreground">لا يحتوي تقرير عام {year} على عمليات بعد</td></tr>}
                 </tbody>
               </table>
             </div>
           </section>
+          <div className="space-y-2" aria-label="ملخص التقرير">
+            <SummaryRow label="إجمالي الكشف" value={report.net} />
+            <SummaryRow label="رصيد سابق" value={report.previousBalance} />
+            <SummaryRow label="الإجمالي الشامل" value={report.currentBalance} highlight />
+          </div>
+          <details className="text-sm" data-html2canvas-ignore="true"><summary className="cursor-pointer text-navy font-bold">تفاصيل الحسابات</summary><dl className="mt-2 flex flex-wrap justify-between gap-3 text-xs"><div><dt>الإيرادات المحصلة</dt><dd className="text-success font-bold tabular-nums">{fmt(report.income)} ر.ي</dd></div><div><dt>المصروفات</dt><dd className="text-crimson font-bold tabular-nums">{fmt(report.expenses)} ر.ي</dd></div></dl></details>
           <section className="space-y-3">
-            <div className="flex items-center justify-between gap-2"><h3 className="font-bold">سجل العمليات</h3><span className="text-xs text-muted-foreground">{transactions.length} عملية</span></div>
+            <div className="flex items-center justify-between gap-2"><h3 className="font-extrabold text-navy text-sm flex items-center gap-2"><Undo2 className="w-4 h-4 text-crimson" />تراجع عن عملية</h3><span className="text-xs text-muted-foreground">{transactions.length} عملية</span></div>
             <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2" data-html2canvas-ignore="true">
               <div className="relative"><Search className="absolute right-3 top-3 w-4 h-4 text-muted-foreground" /><Input aria-label="البحث في العمليات" placeholder="البحث في العمليات" className="pr-9" value={query} onChange={(e) => setQuery(e.target.value)} /></div>
               <select aria-label="تصفية العمليات" className="bg-secondary text-secondary-foreground border border-border rounded-lg px-2 text-xs" value={filter} onChange={(e) => setFilter(e.target.value)}><option value="all">الكل</option><option value="income">دخل</option><option value="expense">مصروف</option><option value="correction">تصحيح</option></select>
             </div>
-            <div className="overflow-x-auto border border-border rounded-lg">
-              <table className="w-full text-xs border-collapse">
-                <thead><tr className="bg-navy text-navy-foreground">{["التاريخ", "المستأجر أو الجهة", "النوع", "الوصف", "المبلغ", "الحالة"].map((label) => <th key={label} className="p-3 text-right whitespace-nowrap">{label}</th>)}<th data-html2canvas-ignore="true" className="p-3">إجراءات</th></tr></thead>
-                <tbody>{transactions.map((tx) => <tr key={tx.id} className="border-b border-border">
-                  <td className="p-3 whitespace-nowrap tabular-nums">{tx.date.slice(0, 10)}</td>
-                  <td className="p-3 min-w-32">{tx.tenantName || tx.categoryLabel.replace(/^سحب رصيد · /, "")}</td>
-                  <td className="p-3 whitespace-nowrap">{tx.category === "credit-withdraw" ? "تصحيح مبلغ" : tx.type === "income" ? "دخل" : "مصروف"}</td>
-                  <td className="p-3 min-w-36">{transactionLabel(tx)}{tx.note && <span className="block text-muted-foreground mt-1">{tx.note}</span>}</td>
-                  <td className={`p-3 whitespace-nowrap font-bold tabular-nums ${cashEffect(tx) >= 0 ? "text-success" : "text-crimson"}`}>{cashEffect(tx) >= 0 ? "+" : "−"}{fmt(tx.amount)}</td>
-                  <td className="p-3 whitespace-nowrap">مسجلة</td>
-                  <td data-html2canvas-ignore="true"><div className="flex gap-1 px-2"><Button variant="ghost" size="icon" aria-label={`تعديل عملية ${tx.categoryLabel}`} title="تعديل العملية" onClick={() => setEditing(tx)}><Pencil /></Button><Button variant="ghost" size="icon" className="text-crimson" aria-label={`التراجع عن عملية ${tx.categoryLabel}`} title="التراجع عن العملية" onClick={() => setRemoving(tx)}><Trash2 /></Button></div></td>
-                </tr>)}{transactions.length === 0 && <tr><td colSpan={7} className="text-center py-6 text-muted-foreground">لا توجد عمليات مطابقة</td></tr>}</tbody>
-              </table>
+            <div className="space-y-2" aria-label="سجل العمليات">
+              {transactions.map((tx) => <div key={tx.id} className="bg-card rounded-2xl border border-border p-3 flex items-center justify-between gap-2">
+                <div className="text-right min-w-0 flex-1"><p className="text-sm font-bold text-navy break-words">{transactionLabel(tx)}{tx.tenantName && <span className="text-muted-foreground font-normal"> · {tx.tenantName}</span>}</p><p className="text-[11px] text-muted-foreground mt-1">{tx.date.slice(0, 10)} · {tx.category === "credit-withdraw" ? "تصحيح مبلغ" : tx.type === "income" ? "دخل" : "مصروف"} · <span className={`font-bold tabular-nums ${cashEffect(tx) >= 0 ? "text-success" : "text-crimson"}`}>{cashEffect(tx) >= 0 ? "+" : "−"}{fmt(tx.amount)} ر.ي</span> · مسجلة</p>{tx.note && <p className="text-xs text-muted-foreground mt-1 break-words">{tx.note}</p>}</div>
+                <div className="flex gap-1 shrink-0" data-html2canvas-ignore="true"><Button variant="ghost" size="icon" aria-label={`تعديل عملية ${tx.categoryLabel}`} title="تعديل العملية" onClick={() => setEditing(tx)}><Pencil /></Button><Button variant="ghost" size="icon" className="text-crimson bg-crimson/10 rounded-xl" aria-label={`التراجع عن عملية ${tx.categoryLabel}`} title="التراجع عن العملية" onClick={() => setRemoving(tx)}><Trash2 /></Button></div>
+              </div>)}
+              {transactions.length === 0 && <p className="text-center py-6 text-muted-foreground text-xs">لا توجد عمليات مطابقة</p>}
             </div>
           </section>
         </div>
@@ -148,9 +148,9 @@ function ReportsPage() {
   );
 }
 
-function Statistic({ label, value, tone, prominent }: { label: string; value: number; tone?: "income" | "expense"; prominent?: boolean }) {
-  return <div className={`rounded-2xl p-4 border border-border ${prominent ? "bg-navy text-navy-foreground" : "bg-card text-card-foreground"}`}>
-    <p className="text-xs mb-2">{label}</p><p className={`font-extrabold text-xl tabular-nums break-words ${!prominent && tone === "income" ? "text-success" : !prominent && tone === "expense" ? "text-crimson" : ""}`}>{fmt(value)} <span className="text-xs font-normal">ر.ي</span></p>
+function SummaryRow({ label, value, highlight }: { label: string; value: number; highlight?: boolean }) {
+  return <div className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 border ${highlight ? "bg-gradient-crimson text-crimson-foreground border-transparent shadow-crimson" : "bg-card border-border shadow-card"}`}>
+    <span className={`font-bold ${highlight ? "" : "text-navy"}`}>{label}</span><span className="text-lg font-extrabold tabular-nums break-words">{fmt(value)} <span className="text-xs opacity-80">ر.ي</span></span>
   </div>;
 }
 

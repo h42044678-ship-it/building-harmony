@@ -67,6 +67,7 @@ export async function exportReportPDF(node: HTMLElement, year: number, filename 
     for (const prop of ["color", "background-color", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color"]) copy.style.setProperty(prop, rgb(style.getPropertyValue(prop)));
     copy.style.boxShadow = "none";
     copy.style.backgroundImage = "none";
+    if (original.classList.contains("bg-gradient-crimson")) copy.style.backgroundColor = `#${color("--crimson")}`;
     if (style.position === "sticky") copy.style.position = "static";
     if (style.overflowX === "auto" || style.overflowX === "hidden") copy.style.overflow = "visible";
   });
@@ -77,7 +78,15 @@ export async function exportReportPDF(node: HTMLElement, year: number, filename 
   capture.style.top = "0";
   document.body.append(capture);
   try {
-    const image = await html2canvas(capture, { scale: 1.5, backgroundColor: `#${color("--card")}`, useCORS: true, windowWidth: 1440 });
+    const image = await html2canvas(capture, {
+      scale: 1.5, backgroundColor: `#${color("--card")}`, useCORS: true, windowWidth: 1440,
+      onclone: (document) => {
+        // html2canvas also parses the document backdrop outside the report.
+        for (const root of [document.documentElement, document.body]) root.style.backgroundColor = `#${color("--card")}`;
+        const heading = document.querySelector<HTMLElement>("[data-export-heading]");
+        if (heading) heading.style.display = "block";
+      },
+    });
     const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
     const width = doc.internal.pageSize.getWidth() - 40;
     const height = doc.internal.pageSize.getHeight() - 40;
