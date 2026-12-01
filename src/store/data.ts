@@ -397,6 +397,16 @@ export function computeOverallBalance(data: AppData = state) {
   return annualReport(latest, data).currentBalance;
 }
 
+let carryOutCache = 0;
+// Surplus left at the end of a year, which opens the next year's January.
+export function tenantCarryOut(tenantId: string, year: number, data: AppData = state): number {
+  const tenant = data.tenants.find((t) => t.id === tenantId);
+  if (!tenant || new Date(tenant.entryDate).getFullYear() > year) return 0;
+  if (tenant.exitDate && new Date(tenant.exitDate).getFullYear() <= year) return 0;
+  tenantMonthlyGrid(tenantId, year, data);
+  return carryOutCache;
+}
+
 // monthly grid for tenant — applies monthly rollforward of overpayments
 // within the same year, capped at the agreed monthly rent.
 export function tenantMonthlyGrid(tenantId: string, year: number, data: AppData = state): (number | "vacated" | null)[] {
@@ -422,7 +432,8 @@ export function tenantMonthlyGrid(tenantId: string, year: number, data: AppData 
   const endMonth = exitMonth !== null ? exitMonth : 11;
   const rent = tenant.monthlyRent || 0;
 
-  let carry = 0;
+  // Opening carry = previous year's end-of-December surplus (derived, never stored).
+  let carry = year > entryYear ? tenantCarryOut(tenantId, year - 1, data) : 0;
   for (let m = startMonth; m <= endMonth; m++) {
     const available = carry + paid[m];
     if (rent > 0) {
@@ -435,6 +446,7 @@ export function tenantMonthlyGrid(tenantId: string, year: number, data: AppData 
     }
   }
 
+  carryOutCache = carry;
   if (exitMonth !== null) {
     for (let i = exitMonth + 1; i < 12; i++) grid[i] = "vacated";
     if (grid[exitMonth] === null) grid[exitMonth] = "vacated";
