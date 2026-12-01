@@ -41,7 +41,7 @@ export async function exportAnnualExcel(report: Report, transactions: Transactio
     ws["!rows"] = rows.map(() => ({ hpt: 28 }));
     XLSX.utils.book_append_sheet(workbook, ws, name);
   }
-  sheet(`ملخص ${report.year}`, [["البيان", "المبلغ"], ["الرصيد السابق", report.previousBalance], ["الإيرادات المحصلة", report.income], ["المصروفات", report.expenses], ["صافي الحركة المالية", report.net], ["الرصيد الحالي", report.currentBalance]], [1]);
+  sheet(`ملخص ${report.year}`, [["البيان", "المبلغ"], ["الرصيد المرحّل", report.carriedBalance], ...report.credits.map((c) => [`إضافة رصيد ${c.tx.date.slice(0, 10)} (${c.before} ← ${c.after})`, c.tx.amount]), ["الرصيد السابق", report.previousBalance], ["الإيرادات المحصلة", report.income], ["المصروفات", report.expenses], ["صافي الحركة المالية", report.net], ["الرصيد الحالي", report.currentBalance]], [1]);
   sheet(`كشف ${report.year}`, [["الاسم", ...months], ...grids.map((grid) => [grid.label, ...grid.months])], Array.from({ length: 12 }, (_, i) => i + 1));
   sheet(`عمليات ${report.year}`, [["التاريخ", "المستأجر أو الجهة", "نوع العملية", "الوصف", "المبلغ", "الأثر على الرصيد", "الحالة"], ...transactions.map((tx) => [tx.date.slice(0, 10), tx.tenantName || tx.categoryLabel.replace(/^سحب رصيد · /, ""), transactionLabel(tx), tx.note || "—", tx.amount, cashEffect(tx), "مسجلة"])], [4, 5]);
   workbook.Workbook = { Views: [{ RTL: true }] };
