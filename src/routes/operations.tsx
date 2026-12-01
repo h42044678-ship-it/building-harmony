@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { MONTHS_AR } from "@/data/building";
 import { useAppData, dataActions, tenantMonthlyGrid, serviceMonthlyGrid, type Transaction } from "@/store/data";
+import { availableYears, openYear, useOpenedYears } from "@/lib/year-options";
 import { annualReport, cashEffect, dateParts, reportData, reportYears, tenantYearDue } from "@/lib/annual-ledger";
 import { exportAnnualExcel, exportReportPDF, transactionLabel } from "@/lib/report-export";
 
@@ -35,8 +36,9 @@ function ReportsPage() {
   const data = reportData(live);
   const year = yearChoice ?? live.currentYear;
   const report = annualReport(year, live);
-  const years = [...new Set([...reportYears(live), year])].sort((a, b) => b - a);
-  const selectYear = (next: number) => { setYearChoice(next); setQuery(""); setFilter("all"); setError(""); };
+  const openedYears = useOpenedYears();
+  const years = [...new Set([...availableYears(live, openedYears), year])].sort((a, b) => b - a);
+  const selectYear = (next: number) => { setYearChoice(next); openYear(next); setQuery(""); setFilter("all"); setError(""); };
   const transactions = report.transactions.filter((tx) => {
     const kind = tx.category === "credit-withdraw" ? "correction" : tx.type;
     const matches = [tx.tenantName, tx.categoryLabel, transactionLabel(tx), tx.note, tx.date].some((value) => value?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));

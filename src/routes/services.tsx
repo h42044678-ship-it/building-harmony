@@ -7,6 +7,13 @@ import {
   UserMinus, PlusCircle, MinusCircle, AlertCircle,
 } from "lucide-react";
 import { useAppData, dataActions, type ServiceDef } from "@/store/data";
+import { availableYears, useOpenedYears } from "@/lib/year-options";
+
+function useYearOptions() {
+  const data = useAppData();
+  const opened = useOpenedYears();
+  return availableYears(data, opened);
+}
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 
 const ICON_MAP: Record<string, LucideIcon> = {
@@ -200,8 +207,7 @@ function AddCreditDialog({ open, onClose }: { open: boolean; onClose: () => void
     dataActions.addCredit(a, note || undefined, year);
     reset(); onClose();
   };
-  const years: number[] = [];
-  for (let y = now.getFullYear() + 1; y >= now.getFullYear() - 5; y--) years.push(y);
+  const years = useYearOptions();
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) { reset(); onClose(); } }}>
       <DialogContent className="max-w-sm rounded-3xl">
@@ -226,8 +232,7 @@ function AddCreditDialog({ open, onClose }: { open: boolean; onClose: () => void
 // ====== Reusable Month/Year picker ======
 function MonthYearPicker({ month, year, onMonth, onYear }: { month: number; year: number; onMonth: (m: number) => void; onYear: (y: number) => void }) {
   const now = new Date();
-  const years: number[] = [];
-  for (let y = now.getFullYear() + 1; y >= now.getFullYear() - 5; y--) years.push(y);
+  const years = useYearOptions();
   return (
     <div className="grid grid-cols-2 gap-2">
       <div>
