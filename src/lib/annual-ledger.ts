@@ -72,12 +72,21 @@ export function annualReport(year: number, data: AppData) {
   const valid = all.filter((tx) => dateParts(tx.date) && Number.isFinite(tx.amount) && tx.amount >= 0);
   const anchor = openingAnchor(data);
   const transactions = valid.filter((tx) => tx.year === year).sort((a, b) => b.date.localeCompare(a.date));
-  const previousBalance = year < anchor.year ? 0 : anchor.amount + valid.filter((tx) => tx.year >= anchor.year && tx.year < year).reduce((sum, tx) => sum + cashEffect(tx), 0);
+  const carriedBalance = year < anchor.year ? 0 : anchor.amount + valid.filter((tx) => tx.year >= anchor.year && tx.year < year).reduce((sum, tx) => sum + cashEffect(tx), 0);
   // Corrections reduce their original accounting class, never a second expense.
-  const income = transactions.reduce((sum, tx) => sum + (tx.category === "credit-withdraw" ? (tx.correctionTargetCategory && tx.correctionTargetCategory !== "rent" ? 0 : -tx.amount) : tx.type === "income" ? tx.amount : 0), 0);
+  const cashIncome = transactions.reduce((sum, tx) => sum + (tx.category === "credit-withdraw" ? (tx.correctionTargetCategory && tx.correctionTargetCategory !== "rent" ? 0 : -tx.amount) : tx.type === "income" ? tx.amount : 0), 0);
   const expenses = transactions.reduce((sum, tx) => sum + (tx.category === "credit-withdraw" ? (tx.correctionTargetCategory && tx.correctionTargetCategory !== "rent" ? -tx.amount : 0) : tx.type === "expense" ? tx.amount : 0), 0);
+  // Owner "إضافة رصيد" top-ups belong to the owner's previous balance, not the statement or any tenant.
+  let running = carriedBalance;
+  const credits = transactions.filter((tx) => tx.category === "credit-add").sort((a, b) => a.date.localeCompare(b.date)).map((tx) => {
+    const before = running; running += tx.amount;
+    return { tx, before, after: running };
+  });
+  const creditTotal = running - carriedBalance;
+  const previousBalance = carriedBalance + creditTotal;
+  const income = cashIncome - creditTotal;
   const net = income - expenses;
-  return { year, transactions, previousBalance, income, expenses, net, currentBalance: previousBalance + net, invalid };
+  return { year, transactions, carriedBalance, credits, previousBalance, income, expenses, net, currentBalance: previousBalance + net, invalid };
 }
 
 export function reportData(data: AppData): AppData {

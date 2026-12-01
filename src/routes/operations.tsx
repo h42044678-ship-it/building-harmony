@@ -118,6 +118,7 @@ function ReportsPage() {
           <div className="space-y-2" aria-label="ملخص التقرير">
             <SummaryRow label="إجمالي الكشف" value={report.net} />
             <SummaryRow label="رصيد سابق" value={report.previousBalance} />
+            {report.credits.length > 0 && <div className="bg-card rounded-2xl border border-border p-3 space-y-1 text-xs" aria-label="عمليات إضافة رصيد">{report.credits.map(({ tx, before, after }) => <p key={tx.id} className="flex flex-wrap justify-between gap-2"><span className="font-bold text-navy">إضافة رصيد · {tx.date.slice(0, 10)}</span><span className="tabular-nums text-muted-foreground">{fmt(before)} <span className="text-success font-bold">+{fmt(tx.amount)}</span> = {fmt(after)} ر.ي</span></p>)}</div>}
             <SummaryRow label="الإجمالي الشامل" value={report.currentBalance} highlight />
           </div>
           <details className="text-sm" data-html2canvas-ignore="true"><summary className="cursor-pointer text-navy font-bold">تفاصيل الحسابات</summary><dl className="mt-2 flex flex-wrap justify-between gap-3 text-xs"><div><dt>الإيرادات المحصلة</dt><dd className="text-success font-bold tabular-nums">{fmt(report.income)} ر.ي</dd></div><div><dt>المصروفات</dt><dd className="text-crimson font-bold tabular-nums">{fmt(report.expenses)} ر.ي</dd></div></dl></details>
