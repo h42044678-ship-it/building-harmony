@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { MONTHS_AR } from "@/data/building";
 import { useAppData, dataActions, tenantMonthlyGrid, serviceMonthlyGrid, type Transaction } from "@/store/data";
 import { availableYears, openYear, useOpenedYears } from "@/lib/year-options";
-import { annualReport, cashEffect, dateParts, reportData, reportYears, tenantYearDue } from "@/lib/annual-ledger";
+import { annualReport, cashEffect, dateParts, reportData, reportYears, tenantYearDue, balanceAfterWithdrawal, withdrawSourceOf } from "@/lib/annual-ledger";
 import { exportAnnualExcel, exportReportPDF, transactionLabel } from "@/lib/report-export";
 
 export const Route = createFileRoute("/operations")({
@@ -67,6 +67,11 @@ function ReportsPage() {
     ...tenantGrids.map(({ tenant, months }) => ({ label: tenant.fullName, months })),
     ...expenseGrids,
   ];
+  const withdrawals = report.transactions.filter((tx) => tx.category === "credit-withdraw").map((tx) => {
+    const src = withdrawSourceOf(tx);
+    const name = src?.kind === "tenant" ? `مستأجر: ${data.tenants.find((t) => t.id === src.id)?.fullName ?? tx.tenantName ?? ""}` : `خدمة: ${categories.get(src?.id ?? "") ?? live.services.find((sv) => sv.id === src?.id)?.label ?? ""}`;
+    return { tx, source: name, after: balanceAfterWithdrawal(live, tx) };
+  });
   const exportFile = async (kind: "pdf" | "excel") => {
     setBusy(true); setError("");
     try {
@@ -124,6 +129,13 @@ function ReportsPage() {
             <SummaryRow label="الإجمالي الشامل" value={report.currentBalance} highlight />
           </div>
           <details className="text-sm" data-html2canvas-ignore="true"><summary className="cursor-pointer text-navy font-bold">تفاصيل الحسابات</summary><dl className="mt-2 flex flex-wrap justify-between gap-3 text-xs"><div><dt>الإيرادات المحصلة</dt><dd className="text-success font-bold tabular-nums">{fmt(report.income)} ر.ي</dd></div><div><dt>المصروفات</dt><dd className="text-crimson font-bold tabular-nums">{fmt(report.expenses)} ر.ي</dd></div></dl></details>
+          {withdrawals.length > 0 && <section aria-label="عمليات السحب" className="bg-card rounded-2xl shadow-card border border-border p-3 space-y-2">
+            <h3 className="font-bold text-navy">عمليات السحب</h3>
+            {withdrawals.map(({ tx, source, after }) => <div key={tx.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary/60 px-3 py-2 text-xs">
+              <div className="min-w-0 text-right"><p className="font-bold text-navy break-words">{source}</p><p className="text-muted-foreground">{MONTHS_AR[tx.month]} {tx.year} · {tx.date.slice(0, 10)}</p></div>
+              <div className="text-left tabular-nums"><p className="font-bold text-crimson">−{fmt(tx.amount)} ر.ي</p><p className="text-muted-foreground">الرصيد بعد السحب: {fmt(after ?? 0)} ر.ي</p></div>
+            </div>)}
+          </section>}
           <section className="space-y-3">
             <div className="flex items-center justify-between gap-2"><h3 className="font-extrabold text-navy text-sm flex items-center gap-2"><Undo2 className="w-4 h-4 text-crimson" />تراجع عن عملية</h3><span className="text-xs text-muted-foreground">{transactions.length} عملية</span></div>
             <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2" data-html2canvas-ignore="true">

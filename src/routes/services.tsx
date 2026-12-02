@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useAppData, dataActions, type ServiceDef } from "@/store/data";
 import { availableYears, useOpenedYears } from "@/lib/year-options";
+import { sourceBalance } from "@/lib/annual-ledger";
 
 function useYearOptions() {
   const data = useAppData();
@@ -260,28 +261,35 @@ function WithdrawDialog({ open, onClose }: { open: boolean; onClose: () => void 
   const [amount, setAmount] = useState("");
   const [month, setMonth] = useState(now.getMonth());
   const [year, setYear] = useState(now.getFullYear());
-  const reset = () => { setTarget("tenant"); setTenantId(""); setServiceId(""); setAmount(""); setMonth(now.getMonth()); setYear(now.getFullYear()); };
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const reset = () => { setTarget("tenant"); setTenantId(""); setServiceId(""); setAmount(""); setMonth(now.getMonth()); setYear(now.getFullYear()); setError(""); setSaving(false); };
+  const sourceId = target === "tenant" ? tenantId : serviceId;
+  const available = sourceId ? sourceBalance(data, { kind: target, id: sourceId }, year, month) : null;
   const save = () => {
+    if (saving) return;
     const a = Number(amount);
-    if (!a || a <= 0) return;
+    if (!sourceId) { setError(target === "tenant" ? "اختر المستأجر" : "اختر الخدمة"); return; }
+    if (!a || a <= 0) { setError("أدخل مبلغاً أكبر من صفر"); return; }
+    if (available !== null && a > available) { setError(`لا يوجد رصيد كافٍ. الرصيد المتاح ${Math.max(0, available).toLocaleString("en-US")} ر.ي`); return; }
+    setSaving(true);
     const date = `${year}-${String(month + 1).padStart(2, "0")}-${String(Math.min(now.getDate(), 28)).padStart(2, "0")}`;
-    if (target === "tenant") {
-      if (!tenantId) return;
-      dataActions.withdrawToTenant({ tenantId, amount: a, date });
-    } else {
-      if (!serviceId) return;
-      const svc = data.services.find((s) => s.id === serviceId);
-      if (!svc) return;
-      dataActions.addTransaction({
-        type: "expense",
-        category: "credit-withdraw",
-        categoryLabel: `سحب رصيد · ${svc.label}`,
-        amount: a,
-        date,
-        note: `سحب رصيد من خدمة ${svc.label}`,
-        correctionTargetCategory: serviceId,
-      });
-    }
+    try {
+      if (target === "tenant") {
+        dataActions.withdrawToTenant({ tenantId, amount: a, date });
+      } else {
+        const svc = data.services.find((s) => s.id === serviceId);
+        dataActions.addTransaction({
+          type: "expense",
+          category: "credit-withdraw",
+          categoryLabel: `سحب رصيد · ${svc?.label ?? ""}`,
+          amount: a,
+          date,
+          note: `سحب رصيد من خدمة ${svc?.label ?? ""}`,
+          correctionTargetCategory: serviceId,
+        });
+      }
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ السحب"); setSaving(false); return; }
     reset(); onClose();
   };
   return (
@@ -296,23 +304,25 @@ function WithdrawDialog({ open, onClose }: { open: boolean; onClose: () => void 
           <button type="button" onClick={() => setTarget("service")} className={`py-2 rounded-xl text-xs font-bold border ${target === "service" ? "bg-navy text-navy-foreground border-navy" : "bg-secondary text-navy border-border"}`}>خدمة</button>
         </div>
         {target === "tenant" ? (
-          <select value={tenantId} onChange={(e) => setTenantId(e.target.value)} className="w-full bg-secondary rounded-xl px-4 py-3 outline-none">
+          <select value={tenantId} onChange={(e) => { setTenantId(e.target.value); setError(""); }} className="w-full bg-secondary rounded-xl px-4 py-3 outline-none">
             <option value="">— اختر المستأجر —</option>
             {data.tenants.filter((t) => t.active).map((t) => (
               <option key={t.id} value={t.id}>{t.fullName}</option>
             ))}
           </select>
         ) : (
-          <select value={serviceId} onChange={(e) => setServiceId(e.target.value)} className="w-full bg-secondary rounded-xl px-4 py-3 outline-none">
+          <select value={serviceId} onChange={(e) => { setServiceId(e.target.value); setError(""); }} className="w-full bg-secondary rounded-xl px-4 py-3 outline-none">
             <option value="">— اختر الخدمة —</option>
             {data.services.filter((s) => s.id !== "rent").map((s) => (
               <option key={s.id} value={s.id}>{s.label}</option>
             ))}
           </select>
         )}
-        <input dir="ltr" inputMode="numeric" placeholder="المبلغ" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} className="w-full bg-secondary rounded-xl px-4 py-3 outline-none" />
-        <MonthYearPicker month={month} year={year} onMonth={setMonth} onYear={setYear} />
-        <DialogFooter><button onClick={save} className="w-full bg-crimson text-crimson-foreground rounded-2xl py-3 font-bold">تأكيد السحب</button></DialogFooter>
+        <input dir="ltr" inputMode="numeric" placeholder="المبلغ" value={amount} onChange={(e) => { setAmount(e.target.value.replace(/\D/g, "")); setError(""); }} className="w-full bg-secondary rounded-xl px-4 py-3 outline-none" />
+        <MonthYearPicker month={month} year={year} onMonth={(m) => { setMonth(m); setError(""); }} onYear={(y) => { setYear(y); setError(""); }} />
+        {available !== null && <p className="text-xs text-muted-foreground text-right">الرصيد المتاح حتى {MONTHS_AR[month]} {year}: <span className="font-bold text-navy tabular-nums">{Math.max(0, available).toLocaleString("en-US")} ر.ي</span>{Number(amount) > 0 && <> · بعد السحب: <span className="font-bold tabular-nums">{(available - Number(amount)).toLocaleString("en-US")} ر.ي</span></>}</p>}
+        {error && <p role="alert" className="text-sm text-crimson text-right">{error}</p>}
+        <DialogFooter><button onClick={save} disabled={saving} className="w-full bg-crimson text-crimson-foreground rounded-2xl py-3 font-bold disabled:opacity-60">تأكيد السحب</button></DialogFooter>
       </DialogContent>
     </Dialog>
   );

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { annualReport, dateParts, ledgerTransactions, reportYears } from "../lib/annual-ledger";
+import { annualReport, dateParts, ledgerTransactions, reportYears, sourceBalance, withdrawSourceOf } from "../lib/annual-ledger";
 
 // ============ Types ============
 export type ApartmentStatus = "occupied" | "vacant";
@@ -195,6 +195,15 @@ function safetyBackup() {
   localStorage.setItem(key, JSON.stringify([{ at: new Date().toISOString(), data: state }, ...backups].slice(0, 5)));
 }
 
+export class WithdrawError extends Error { constructor(public available: number) { super(`الرصيد المتاح ${available.toLocaleString("en-US")} ر.ي فقط`); } }
+// A withdrawal may never exceed its own source's balance at the chosen month.
+function assertWithdrawable(tx: { category: string; tenantId?: string; correctionTargetCategory?: string }, parts: { year: number; month: number }, amount: number, excludeId?: string) {
+  const source = withdrawSourceOf(tx as Transaction);
+  if (!source) throw new Error("اختر مستأجراً أو خدمة");
+  const available = sourceBalance(state, source, parts.year, parts.month, excludeId);
+  if (amount > available) throw new WithdrawError(Math.max(0, available));
+}
+
 // ============ Mutations ============
 export const dataActions = {
   addTenant(input: { fullName: string; phone?: string; monthlyRent: number; entryDate: string; apartmentId: string }) {
@@ -285,6 +294,7 @@ export const dataActions = {
     const parts = dateParts(date);
     if (!parts) throw new Error("تاريخ العملية غير صالح");
     if (!Number.isFinite(input.amount) || input.amount <= 0) throw new Error("المبلغ غير صالح");
+    if (input.category === "credit-withdraw") assertWithdrawable(input, parts, input.amount);
     safetyBackup();
     const tenant = input.tenantId ? state.tenants.find((t) => t.id === input.tenantId) : undefined;
     const tx: Transaction = {
@@ -321,6 +331,7 @@ export const dataActions = {
     const tx = ledgerTransactions(state).find((entry) => entry.id === id);
     const parts = dateParts(patch.date);
     if (!tx || !parts || !Number.isFinite(patch.amount) || patch.amount <= 0) throw new Error("بيانات العملية غير صالحة");
+    if (tx.category === "credit-withdraw") assertWithdrawable(tx, parts, patch.amount, id);
     safetyBackup();
     const updated = { ...tx, ...patch, ...parts };
     state = { ...state, transactions: state.transactions.map((entry) => entry.id === id ? updated : entry), transactionOverrides: [...(state.transactionOverrides ?? []).filter((entry) => entry.id !== id), updated] };

@@ -106,3 +106,34 @@ export function tenantYearDue(tenant: Tenant, year: number, today = new Date()):
   const end = Math.min(year === today.getFullYear() ? today.getMonth() : 11, exit?.year === year ? exit.month : 11);
   return Math.max(0, end - start + 1) * tenant.monthlyRent;
 }
+export type WithdrawSource = { kind: "tenant" | "service"; id: string };
+// A withdrawal source's balance: tenant = rent received minus tenant withdrawals;
+// service = amounts recorded for it minus service withdrawals. Cumulative to the end of (year, month).
+export function sourceBalance(data: AppData, source: WithdrawSource, year = 9999, month = 11, excludeId?: string): number {
+  return ledgerTransactions(data).reduce((sum, tx) => {
+    if (tx.id === excludeId || !dateParts(tx.date) || tx.year * 12 + tx.month > year * 12 + month) return sum;
+    if (source.kind === "tenant") {
+      if (tx.tenantId !== source.id) return sum;
+      if (tx.category === "rent") return sum + tx.amount;
+      if (tx.category === "credit-withdraw" && (!tx.correctionTargetCategory || tx.correctionTargetCategory === "rent")) return sum - tx.amount;
+      return sum;
+    }
+    if (tx.category === source.id && tx.category !== "credit-withdraw") return sum + tx.amount;
+    if (tx.category === "credit-withdraw" && tx.correctionTargetCategory === source.id) return sum - tx.amount;
+    return sum;
+  }, 0);
+}
+
+export function withdrawSourceOf(tx: Transaction): WithdrawSource | null {
+  if (tx.category !== "credit-withdraw") return null;
+  if (tx.correctionTargetCategory && tx.correctionTargetCategory !== "rent") return { kind: "service", id: tx.correctionTargetCategory };
+  return tx.tenantId ? { kind: "tenant", id: tx.tenantId } : null;
+}
+
+// Balance of the withdrawal's own source right after it (date order, id as tiebreak).
+export function balanceAfterWithdrawal(data: AppData, tx: Transaction): number | null {
+  const source = withdrawSourceOf(tx);
+  if (!source) return null;
+  const all = ledgerTransactions(data).filter((t) => dateParts(t.date) && (t.date < tx.date || (t.date === tx.date && t.id <= tx.id)));
+  return sourceBalance({ ...data, archives: [], transactionOverrides: [], deletedTransactionIds: [], transactions: all }, source);
+}
