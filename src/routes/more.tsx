@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { supabase } from "@/integrations/supabase/client";
 import { useNavigate } from "@tanstack/react-router";
 import { dataActions, useAppData } from "@/store/data";
+import { clearAppPin, lockApp, setAppPin, unlockApp, useAppLock } from "@/lib/app-lock";
 import * as XLSX from "xlsx";
 
 export const Route = createFileRoute("/more")({
@@ -156,19 +157,19 @@ function NotificationsPanel() {
 }
 
 function PasswordPanel() {
+  const lock = useAppLock();
   const [open, setOpen] = useState(false);
   const [pin, setPin] = useState("");
   const [confirm, setConfirm] = useState("");
   const [err, setErr] = useState<string | null>(null);
-  const [hasPin, setHasPin] = useState(false);
-  useEffect(() => { setHasPin(!!localStorage.getItem("app-pin")); }, []);
 
-  const save = () => {
+  const save = async () => {
     setErr(null);
     if (pin.length < 4) return setErr("الرمز يجب ألا يقل عن 4 أرقام");
     if (pin !== confirm) return setErr("الرمزان غير متطابقين");
-    localStorage.setItem("app-pin", pin);
-    setHasPin(true); setPin(""); setConfirm(""); setOpen(false);
+    await setAppPin(pin);
+    unlockApp();
+    setPin(""); setConfirm(""); setOpen(false);
   };
 
   return (
@@ -177,13 +178,14 @@ function PasswordPanel() {
         <div className="w-10 h-10 rounded-xl bg-secondary grid place-items-center"><Lock className="w-5 h-5 text-navy" /></div>
         <div className="flex-1 text-right">
           <div className="text-sm font-bold text-navy">رمز قفل التطبيق</div>
-          <div className="text-[11px] text-muted-foreground">{hasPin ? "مفعّل" : "غير مفعّل"}</div>
+          <div className="text-[11px] text-muted-foreground">{lock.hasPin ? "مفعّل — يُطلب عند كل فتح للتطبيق" : "غير مفعّل"}</div>
         </div>
-        <button onClick={() => setOpen(true)} className="text-xs font-bold text-crimson">{hasPin ? "تغيير" : "تفعيل"}</button>
+        <button onClick={() => { setErr(null); setOpen(true); }} className="text-xs font-bold text-crimson">{lock.hasPin ? "تغيير" : "تفعيل"}</button>
       </div>
-      {hasPin && (
-        <div className="border-t border-border pt-4">
-          <button onClick={() => { localStorage.removeItem("app-pin"); setHasPin(false); }} className="text-xs font-bold text-muted-foreground">إيقاف رمز القفل</button>
+      {lock.hasPin && (
+        <div className="border-t border-border pt-4 flex items-center justify-between gap-2">
+          <button onClick={lockApp} className="text-xs font-bold text-navy bg-secondary rounded-xl px-3 py-2 border border-border">قفل الآن</button>
+          <button onClick={clearAppPin} className="text-xs font-bold text-muted-foreground">إيقاف رمز القفل</button>
         </div>
       )}
       <Dialog open={open} onOpenChange={setOpen}>
