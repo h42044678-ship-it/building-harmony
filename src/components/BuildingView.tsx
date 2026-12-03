@@ -47,16 +47,6 @@ function ApartmentCard({ a, onClick }: { a: ApartmentView; onClick: () => void }
       <div>
         <div className="text-sm font-bold text-navy leading-tight">{a.tenantFirst}</div>
         <div className="text-xs text-navy/70 leading-tight">{a.tenantLast}</div>
-        {a.remainingAmount > 0 && (
-          <div className="text-[11px] font-extrabold text-crimson tabular-nums leading-tight mt-1">
-            − {a.remainingAmount.toLocaleString("en-US")} <span className="text-[9px] font-semibold opacity-80">ر.ي</span>
-          </div>
-        )}
-        {a.remainingAmount === 0 && a.prepaidAmount > 0 && (
-          <div className="text-[11px] font-extrabold text-success tabular-nums leading-tight mt-1">
-            + {a.prepaidAmount.toLocaleString("en-US")} <span className="text-[9px] font-semibold opacity-80">ر.ي</span>
-          </div>
-        )}
       </div>
     </button>
   );
