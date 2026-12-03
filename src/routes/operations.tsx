@@ -10,6 +10,7 @@ import { useAppData, dataActions, tenantMonthlyGrid, serviceMonthlyGrid, type Tr
 import { availableYears, openYear, useOpenedYears } from "@/lib/year-options";
 import { annualReport, cashEffect, dateParts, reportData, reportYears, tenantYearDue, balanceAfterWithdrawal, withdrawSourceOf } from "@/lib/annual-ledger";
 import { exportAnnualExcel, exportReportPDF, transactionLabel } from "@/lib/report-export";
+import { recentTransactions } from "@/lib/recent-transactions";
 
 export const Route = createFileRoute("/operations")({
   head: () => ({ meta: [
@@ -39,7 +40,7 @@ function ReportsPage() {
   const openedYears = useOpenedYears();
   const years = [...new Set([...availableYears(live, openedYears), year])].sort((a, b) => b - a);
   const selectYear = (next: number) => { setYearChoice(next); openYear(next); setQuery(""); setFilter("all"); setError(""); };
-  const transactions = report.transactions.filter((tx) => {
+  const transactions = recentTransactions(report.transactions, live).filter((tx) => {
     const kind = tx.category === "credit-withdraw" ? "correction" : tx.type;
     const matches = [tx.tenantName, tx.categoryLabel, transactionLabel(tx), tx.note, tx.date].some((value) => value?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
     return (filter === "all" || kind === filter) && matches;
