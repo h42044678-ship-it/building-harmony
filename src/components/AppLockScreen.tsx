@@ -9,6 +9,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { clearAppPin, verifyAppPin } from "@/lib/app-lock";
+import { supabase } from "@/integrations/supabase/client";
 
 /** Full-screen code gate shown while the app is locked. */
 export function AppLockScreen() {
@@ -17,6 +18,31 @@ export function AppLockScreen() {
   const [busy, setBusy] = useState(false);
   const [forgot, setForgot] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [recoverError, setRecoverError] = useState<string | null>(null);
+  const [recovering, setRecovering] = useState(false);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      if (data.session?.user.email) setEmail(data.session.user.email);
+    });
+  }, []);
+
+  async function recover() {
+    if (recovering || !email || !password) return;
+    setRecovering(true);
+    setRecoverError(null);
+    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    setRecovering(false);
+    if (error) {
+      setRecoverError("البريد أو كلمة مرور الحساب غير صحيحة");
+      return;
+    }
+    setPassword("");
+    clearAppPin();
+    setForgot(false);
+  }
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -92,9 +118,30 @@ export function AppLockScreen() {
           <DialogHeader>
             <DialogTitle className="text-right">استعادة الوصول</DialogTitle>
             <DialogDescription className="text-right">
-              سيتم حذف رمز القفل ويفتح التطبيق بدون رمز. بياناتك المحفوظة لا تُحذف.
+              أدخل بريد حسابك وكلمة مروره للتحقق من هويتك، ثم يُحذف رمز القفل. بياناتك المحفوظة لا تُحذف.
             </DialogDescription>
           </DialogHeader>
+          <div className="space-y-2">
+            <input
+              dir="ltr"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="البريد الإلكتروني"
+              aria-label="البريد الإلكتروني"
+              className="w-full border rounded-xl px-3 py-2 text-sm"
+            />
+            <input
+              dir="ltr"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="كلمة مرور الحساب"
+              aria-label="كلمة مرور الحساب"
+              className="w-full border rounded-xl px-3 py-2 text-sm"
+            />
+            {recoverError && <p className="text-crimson text-xs font-bold text-right">{recoverError}</p>}
+          </div>
           <DialogFooter className="flex-row gap-2 sm:justify-center">
             <button
               onClick={() => setForgot(false)}
@@ -103,13 +150,11 @@ export function AppLockScreen() {
               إلغاء
             </button>
             <button
-              onClick={() => {
-                clearAppPin();
-                setForgot(false);
-              }}
-              className="flex-1 py-2.5 rounded-2xl bg-gradient-crimson text-crimson-foreground font-bold text-sm shadow-crimson"
+              onClick={recover}
+              disabled={recovering || !email || !password}
+              className="flex-1 py-2.5 rounded-2xl bg-gradient-crimson text-crimson-foreground font-bold text-sm shadow-crimson disabled:opacity-60"
             >
-              حذف الرمز
+              تحقق وحذف الرمز
             </button>
           </DialogFooter>
         </DialogContent>
