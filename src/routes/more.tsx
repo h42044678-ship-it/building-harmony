@@ -8,7 +8,6 @@ import { supabase } from "@/integrations/supabase/client";
 import { useNavigate } from "@tanstack/react-router";
 import { dataActions, useAppData } from "@/store/data";
 import { clearAppPin, lockApp, setAppPin, unlockApp, useAppLock } from "@/lib/app-lock";
-import * as XLSX from "xlsx";
 
 export const Route = createFileRoute("/more")({
   head: () => ({ meta: [
@@ -228,7 +227,8 @@ function BackupPanel() {
     URL.revokeObjectURL(url);
   };
 
-  const exportXLSX = () => {
+  const exportXLSX = async () => {
+    const XLSX = await import("xlsx");
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.tenants), "المستأجرون");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.transactions), "العمليات");
