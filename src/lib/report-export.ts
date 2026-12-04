@@ -52,6 +52,8 @@ export async function exportReportPDF(node: HTMLElement, year: number, filename 
   await document.fonts.ready;
   const [{ default: html2canvas }, { default: jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
   const capture = node.cloneNode(true) as HTMLElement;
+  // Sections marked as export-excluded (e.g. the recent operations log) must leave the page, not just its pixels.
+  capture.querySelectorAll<HTMLElement>("[data-html2canvas-ignore]").forEach((element) => { element.style.display = "none"; });
   const originals = [node, ...node.querySelectorAll<HTMLElement>("*")];
   const copies = [capture, ...capture.querySelectorAll<HTMLElement>("*")];
   const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");

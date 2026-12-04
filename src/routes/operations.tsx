@@ -125,7 +125,7 @@ function ReportsPage() {
             <SummaryRow label="الإجمالي الشامل" value={report.currentBalance} highlight />
           </div>
           <details className="text-sm" data-html2canvas-ignore="true"><summary className="cursor-pointer text-navy font-bold">تفاصيل الحسابات</summary><dl className="mt-2 flex flex-wrap justify-between gap-3 text-xs"><div><dt>الإيرادات المحصلة</dt><dd className="text-success font-bold tabular-nums">{fmt(report.income)} ر.ي</dd></div><div><dt>المصروفات</dt><dd className="text-crimson font-bold tabular-nums">{fmt(report.expenses)} ر.ي</dd></div></dl></details>
-          <section className="space-y-3">
+          <section className="space-y-3" data-html2canvas-ignore="true">
             <div className="flex items-center justify-between gap-2"><h3 className="font-extrabold text-navy text-sm flex items-center gap-2"><Undo2 className="w-4 h-4 text-crimson" />تراجع عن عملية</h3><span className="text-xs text-muted-foreground">{transactions.length} عملية</span></div>
             <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2" data-html2canvas-ignore="true">
               <div className="relative"><Search className="absolute right-3 top-3 w-4 h-4 text-muted-foreground" /><Input aria-label="البحث في العمليات" placeholder="البحث في العمليات" className="pr-9" value={query} onChange={(e) => setQuery(e.target.value)} /></div>
